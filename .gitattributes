@@ -1,0 +1,12 @@
+# Normalise text files to LF, even when checked out on Windows
+# (scripts run on Linux in CI and in containers).
+* text=auto eol=lf
+
+# Binary files: no line-ending conversion, no text diffs.
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.ico  binary
+*.webp binary
+*.pdf  binary

@@ -1,0 +1,38 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Local data and MLflow output (never committed)
+data/
+mlruns/
+mlartifacts/
+
+# DVC local files
+/.dvc/cache
+/.dvc/tmp
+/.dvc/config.local
+
+# Terraform (.terraform.lock.hcl stays tracked)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+backend.hcl
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Kubeconfig files
+kubeconfig
+kubeconfig*
+*.kubeconfig
+
+# Local assistant instructions
+CLAUDE.md
