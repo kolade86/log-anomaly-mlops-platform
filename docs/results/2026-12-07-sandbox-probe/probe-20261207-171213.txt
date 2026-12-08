@@ -1,0 +1,47 @@
+
+== Identity and network (us-east-1)
+PASS  STS identity (account <account-id>)
+PASS  Default VPC (<vpc-id>)
+PASS  Create VPC permission
+
+== S3, ECR, Secrets Manager
+PASS  S3 create bucket
+PASS  S3 versioning
+PASS  ECR create repository
+PASS  Secrets Manager create secret
+PASS  Secrets Manager read secret
+
+== IAM, GitHub OIDC, Pod Identity trust
+PASS  IAM create role (Pod Identity trust)
+PASS  IAM attach managed policy
+PASS  GitHub OIDC provider create
+
+== EKS, RDS, load balancers (read-only)
+PASS  EKS list clusters
+PASS  EKS Pod Identity add-on available
+PASS  RDS describe instances
+PASS  RDS PostgreSQL offered on db.t3.micro
+PASS  RDS PostgreSQL offered on db.t4g.micro
+PASS  RDS PostgreSQL offered on db.t3.small
+PASS  ELBv2 describe load balancers (ALB controller)
+
+== Compute: instance types and capacity
+PASS  EC2 launch allowed: t3.medium
+FAIL  EC2 launch allowed: t3.large
+      An error occurred (UnauthorizedOperation) when calling the RunInstances operation: You are not authorized to perform this operation. User: arn:aws:iam::<account-id>:user/cloud_user is not authorized to perform: ec2:RunIn
+FAIL  EC2 launch allowed: t3.xlarge
+      An error occurred (UnauthorizedOperation) when calling the RunInstances operation: You are not authorized to perform this operation. User: arn:aws:iam::<account-id>:user/cloud_user is not authorized to perform: ec2:RunIn
+PASS  EC2 launch allowed: m5.large
+FAIL  EC2 launch allowed: m5.xlarge
+      An error occurred (UnauthorizedOperation) when calling the RunInstances operation: You are not authorized to perform this operation. User: arn:aws:iam::<account-id>:user/cloud_user is not authorized to perform: ec2:RunIn
+INFO  On-demand standard vCPU quota: 32.0
+INFO  Instances running now: 0
+
+== Summary: 20 passed, 3 failed
+   - EC2 launch allowed: t3.large
+   - EC2 launch allowed: t3.xlarge
+   - EC2 launch allowed: m5.xlarge
+   Log: probe-20261207-171213.txt
+
+== Cleanup
+      done (tagged resources still listed: 1; deleted ones can take a few minutes to disappear)
