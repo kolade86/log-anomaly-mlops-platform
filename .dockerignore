@@ -1,0 +1,10 @@
+# Build context for docker/airflow (the repo root): only what the image needs.
+# (docker/mlflow builds from its own folder and ignores this file.)
+*
+!pyproject.toml
+!README.md
+!requirements-fit.txt
+!src/
+!dags/
+**/__pycache__
+**/*.pyc

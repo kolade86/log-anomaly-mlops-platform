@@ -7,12 +7,15 @@
 #                                      can restore: data/download, data/raw,
 #                                      data/splits, data/features, artifacts
 #                                      (parser, model, metrics), .dvc/cache,
-#                                      .dvc/tmp, and local mlruns/mlartifacts
+#                                      .dvc/tmp, local mlruns/mlartifacts, and
+#                                      Airflow's task logs and any leftover task
+#                                      workspaces (.airflow)
 #   scripts/clean_local.sh --all       also delete the Docker volumes (object
-#                                      store, Postgres: all DVC data and MLflow
-#                                      runs) and the images pulled or built for
-#                                      this project; the data must then be
-#                                      downloaded again
+#                                      store; Postgres, which holds both the
+#                                      MLflow and the Airflow databases) and the
+#                                      images pulled or built for this project
+#                                      (including the Airflow image); the data
+#                                      must then be downloaded again
 #
 # Touches only paths inside this repo, and this project's own Docker volumes
 # and images. .venv, .env and .dvc/config.local are listed but always kept.
@@ -28,15 +31,15 @@ case "${1:-}" in
   "") ;;
   --dry-run) MODE=dry-run ;;
   --all) MODE=all ;;
-  -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) echo "unknown option: $1 (use --dry-run or --all)" >&2; exit 2 ;;
 esac
 
 LOCAL_PATHS=(data/download data/raw data/splits data/features artifacts .dvc/cache .dvc/tmp
-  mlruns mlartifacts)
+  mlruns mlartifacts .airflow/logs .airflow/workspaces)
 KEPT_PATHS=(.venv .env .dvc/config.local)
 VOLUMES=(log-anomaly_objectstore-data log-anomaly_postgres-data)
-# The images in compose.yaml, plus the base image of the MLflow build.
+# The images in compose.yaml, plus the base images of the MLflow and Airflow builds.
 mapfile -t IMAGES < <(sed -n 's/^ *image: *//p' compose.yaml; sed -n 's/^FROM *//p' docker/*/Dockerfile)
 
 size_of() { if [ -e "$1" ]; then du -sh "$1" 2>/dev/null | cut -f1; else echo "-"; fi; }
@@ -44,7 +47,7 @@ have_docker() { command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1
 
 echo "Stored by this project ($ROOT):"
 echo
-echo "  Restorable with dvc pull or the download (removed by default):"
+echo "  Restorable with dvc pull or the download, or generated logs (removed by default):"
 for p in "${LOCAL_PATHS[@]}"; do printf '    %-22s %s\n' "$p" "$(size_of "$p")"; done
 echo
 echo "  Kept (never removed by this script):"
@@ -83,8 +86,20 @@ case "$answer" in y|Y|yes|YES) ;; *) echo "Nothing deleted."; exit 0 ;; esac
 # are never touched; then remove the directories that are left empty.
 for p in "${LOCAL_PATHS[@]}"; do
   [ -e "$p" ] || continue
-  git ls-files -z --others --ignored --exclude-standard -- "$p" | xargs -0 -r rm -f --
-  find "$p" -depth -type d -empty -delete
+  case "$p" in
+    .airflow/*)
+      # Entirely ignored and generated (a leftover workspace is a whole Git
+      # clone, which git ls-files won't list): empty it, but keep the folder
+      # that compose mounts.
+      git check-ignore -q "$p" || { echo "refusing: $p is not ignored by Git" >&2; exit 1; }
+      chmod -R u+w "$p" 2>/dev/null || true
+      find "$p" -mindepth 1 -delete
+      ;;
+    *)
+      git ls-files -z --others --ignored --exclude-standard -- "$p" | xargs -0 -r rm -f --
+      find "$p" -depth -type d -empty -delete
+      ;;
+  esac
   echo "removed $p"
 done
 
@@ -93,6 +108,9 @@ if [ "$MODE" = all ]; then
     # Compose needs the variables to parse the file, even to stop it.
     OBJECTSTORE_ACCESS_KEY=unused OBJECTSTORE_SECRET_KEY=unused \
       POSTGRES_ADMIN_PASSWORD=unused MLFLOW_DB_USER=unused MLFLOW_DB_PASSWORD=unused \
+      AIRFLOW_DB_USER=unused AIRFLOW_DB_PASSWORD=unused AIRFLOW_ADMIN_PASSWORD=unused \
+      AIRFLOW_FERNET_KEY=unused AIRFLOW_API_SECRET_KEY=unused AIRFLOW_JWT_SECRET=unused \
+      PIPELINE_REPO_URL=unused \
       docker compose down -v
     for i in "${IMAGES[@]}"; do
       docker image rm "$i" >/dev/null 2>&1 && echo "removed image $i" || true

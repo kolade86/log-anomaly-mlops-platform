@@ -12,6 +12,9 @@ __pycache__/
 mlruns/
 mlartifacts/
 
+# Airflow on the host: task logs and per-task workspaces (deleted after each task)
+/.airflow/
+
 # DVC local files
 /.dvc/cache
 /.dvc/tmp

@@ -1,0 +1,24 @@
+$ docker stats --no-stream   (idle, all services)
+NAME                                  MEM USAGE / LIMIT    CPU %
+log-anomaly-airflow-scheduler-1       520MiB / 23.1GiB     4.74%
+log-anomaly-airflow-apiserver-1       299.2MiB / 23.1GiB   0.13%
+log-anomaly-airflow-dag-processor-1   192.4MiB / 23.1GiB   1.05%
+log-anomaly-postgres-1                74.23MiB / 23.1GiB   3.31%
+log-anomaly-mlflow-1                  2.59GiB / 23.1GiB    1.66%
+log-anomaly-objectstore-1             322MiB / 23.1GiB     1.21%
+
+$ docker image ls / docker system df -v (volumes)
+log-anomaly/airflow:3.4.0 3.32GB
+log-anomaly/mlflow:3.18.1 1.01GB
+ghcr.io/mlflow/mlflow:v3.18.1 970MB
+postgres:18.7-alpine 316MB
+chrislusf/seaweedfs:4.57 819MB
+apache/airflow:3.4.0-python3.12 2.38GB
+log-anomaly_objectstore-data   1         469.1MB
+log-anomaly_postgres-data      1         82.92MB
+mlflow|12 MB
+airflow|12 MB
+
+$ docker stats, scheduler sampled every ~1 s while one train stage ran (LocalExecutor runs tasks inside the scheduler container)
+531.7MiB 532.1MiB 579MiB 625.6MiB 577.1MiB 726.1MiB 1.322GiB 1.283GiB 569.2MiB 599.1MiB 521.4MiB 521.6MiB 521.4MiB 521.6MiB 521.5MiB 521.4MiB 521.3MiB 521.5MiB 521.4MiB 521.4MiB 521.4MiB 521.9MiB 521.9MiB 521.9MiB 521.9MiB 521.8MiB 521.6MiB 521.8MiB 521.8MiB 530.2MiB 522.1MiB 522.1MiB 522.1MiB 522.3MiB 521.7MiB 521.8MiB 522MiB 521.8MiB 522.3MiB 522.2MiB 522MiB 522MiB 522.5MiB 522.5MiB 522.4MiB
+min 521 MiB, peak 1354 MiB (~1.32 GiB): training adds ~0.8 GiB for about 3 s

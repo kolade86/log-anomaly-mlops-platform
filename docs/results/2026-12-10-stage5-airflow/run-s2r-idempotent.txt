@@ -1,0 +1,20 @@
+DAG run s2r-idempotent: success  conf={"git_ref": "feat/stage5-airflow", "force_train": true}
+  queued 2026-12-10T17:29:21.801089Z  start 2026-12-10T17:29:22.694611Z  end 2026-12-10T17:29:29.549602Z  duration 6.9 s
+  note: commit 39bc16a (feat/stage5-airflow), data 0b061023, key 301f60b52bb9db0d: already processed: registered (run a6b3d7fe)
+  task                 state      try  seconds
+  resolve_ref          success      1      2.4
+  check_already_done   success      1      2.0
+  split                skipped      0      0.0
+  parse                skipped      0      0.0
+  features             skipped      0      0.0
+  train                skipped      0      0.0
+  register             skipped      0      0.0
+  summary              success      1      0.3
+  --- resolve_ref attempt=1
+    17:29:25 workspace resolve-yi6hqucu deleted
+    17:29:25 git_ref feat/stage5-airflow -> commit 39bc16a61b90bc9376445113e8f144863fc014a5, key 301f60b52bb9db0d
+  --- check_already_done attempt=1
+    17:29:27 already processed: registered (run a6b3d7fe09234dc6b852cd549577d674)
+  --- summary attempt=1
+    17:29:29 SUMMARY: commit 39bc16a (feat/stage5-airflow), data 0b061023, key 301f60b52bb9db0d: already processed: registered (run a6b3d7fe)
+    17:29:29 Done. Returned value was: commit 39bc16a (feat/stage5-airflow), data 0b061023, key 301f60b52bb9db0d: already processed: registered (run a6b3d7fe)

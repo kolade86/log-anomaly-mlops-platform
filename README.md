@@ -16,7 +16,7 @@ rollback, and monitoring against SLOs.
 | 2 | Parser (Drain3) + features, shared by training and serving | done ([evidence](docs/results/2026-12-10-stage2-parser-features/)) |
 | 3 | Training + evaluation + MLflow tracking | done ([evidence](docs/results/2026-12-10-stage3-training/)) |
 | 4 | Gate + registry (aliases) + lineage tags | done ([evidence](docs/results/2026-12-10-stage4-gates-registry/)) |
-| 5 | Airflow DAG | planned |
+| 5 | Airflow DAG | done ([evidence](docs/results/2026-12-10-stage5-airflow/)) |
 | 6 | FastAPI `/detect`, `/health`, `/metrics` | planned |
 | 7 | Monitoring locally: Prometheus, Grafana, Evidently | planned |
 | 8 | Local Kubernetes rehearsal: Argo CD, Helm for MLflow and Airflow | planned |
@@ -42,7 +42,9 @@ Needs Docker Desktop and Python 3.12. From the repo root (Git Bash on Windows):
 ```bash
 cp .env.example .env               # then replace each change-me with a random value:
                                    # python -c "import secrets; print(secrets.token_hex(20))"
-docker compose up -d --wait        # SeaweedFS (127.0.0.1:8333), Postgres, MLflow (127.0.0.1:5000)
+                                   # (AIRFLOW_FERNET_KEY needs a Fernet key: see the file)
+docker compose up -d --wait        # SeaweedFS (127.0.0.1:8333), Postgres, MLflow (127.0.0.1:5000),
+                                   # Airflow (127.0.0.1:8080); the first run builds two images
 scripts/create_bucket.sh           # creates the "dvc" and "mlflow" buckets; safe to repeat
 
 python -m venv .venv && source .venv/Scripts/activate   # bin/activate on Linux/macOS
@@ -169,13 +171,58 @@ nothing the second time. Each run gets its gate report as an artifact
 becomes "open a PR that pins the version" plus an Argo Rollouts canary, and
 `champion` moves only after a successful rollout.
 
+### How the pipeline runs (Airflow)
+
+The DAG `log_anomaly_training` runs the whole lifecycle from **committed code**:
+
+```
+resolve_ref → check_already_done → split → parse → features → train → register → summary
+```
+
+- **Airflow clones a commit.** Each task clones the public repo at the commit
+  `resolve_ref` pinned (from the `git_ref` param) into a fresh workspace, and
+  deletes it when the task ends. It never uses your working folder, so every
+  run has a real, pushed `git_sha`. Push before you trigger.
+- **One DVC stage per task.** `dvc.yaml` still defines the commands. A task
+  pulls only its stage's inputs from the object store, runs the stage, pushes
+  its outputs, and hands the updated `dvc.lock` to the next task. A stage DVC
+  considers up to date is skipped without downloading anything. Tasks share no
+  filesystem, ready for the KubernetesExecutor.
+- **Gates, then the registry.** `register` gates and registers the exact MLflow
+  run this DAG run trained. **A rejection isn't a failure:** registered,
+  rejected and already registered all end the task successfully. The run is
+  tagged `pipeline_key`, `airflow_dag_run_id` and `git_ref`, and the final
+  `dvc.lock` is logged with it.
+- **One run at a time** (`max_active_runs=1`; `train` holds the single slot of
+  the `training` pool). Clone, DVC and MLflow steps retry twice with backoff;
+  the gates never retry.
+- **Idempotent.** The key is the commit + the raw-data and params hashes +
+  `force_train`. The training run carries the key from the moment it is
+  created. If MLflow already has a registered or rejected run for the key,
+  the run stops after `check_already_done` ("already processed"). If train is
+  retried, the run an earlier try logged is marked FAILED and `superseded`.
+
+The Airflow UI is at **http://127.0.0.1:8080** (user `admin`, password
+`AIRFLOW_ADMIN_PASSWORD` from `.env`). Trigger from the UI (**Trigger** with
+params), or from the CLI:
+
+```bash
+docker compose exec airflow-scheduler airflow dags trigger log_anomaly_training \
+  -c '{"git_ref": "main", "force_train": false}'
+```
+
+`git_ref` is a branch, tag or commit SHA; `force_train` runs the train stage
+even if DVC says it's up to date. Each run's summary line is its note in the UI.
+
 ## Cleaning up
 
 ```bash
 scripts/clean_local.sh --dry-run   # list what the project stores, with sizes
-scripts/clean_local.sh             # delete what dvc pull or the download can restore
-scripts/clean_local.sh --all       # also delete the Docker volumes (DVC data, MLflow
-                                   # runs) and images: the data must then be downloaded again
+scripts/clean_local.sh             # delete what dvc pull or the download can restore,
+                                   # and Airflow's logs and leftover workspaces (.airflow)
+scripts/clean_local.sh --all       # also delete the Docker volumes (DVC data; MLflow and
+                                   # Airflow databases) and images, the Airflow image included:
+                                   # the data must then be downloaded again
 ```
 
 ## Docs

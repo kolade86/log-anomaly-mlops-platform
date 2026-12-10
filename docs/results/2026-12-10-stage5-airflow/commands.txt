@@ -1,0 +1,45 @@
+# Stage 5 live proof: commands (10 Dec 2026, times UTC)
+# Services: docker compose up -d (postgres, objectstore, mlflow, airflow-init,
+# airflow-apiserver, airflow-scheduler, airflow-dag-processor).
+# Each run clones the pushed branch feat/stage5-airflow from GitHub.
+
+# 1. Full run (commit 343da6f)
+docker compose exec airflow-scheduler airflow dags trigger log_anomaly_training \
+  -r s1-full-run -c '{"git_ref": "feat/stage5-airflow", "force_train": true}'
+
+# 2. Idempotency: the same trigger again
+docker compose exec airflow-scheduler airflow dags trigger log_anomaly_training \
+  -r s2-idempotent -c '{"git_ref": "feat/stage5-airflow", "force_train": true}'
+
+# 2b. Rerun after the idempotency fix (commit 39bc16a), same conf three times:
+#     s2r-train, s2r-idempotent, then s2r-no-finalize after deleting the run's
+#     pipeline_outcome tag (s2r-no-finalize-setup.txt)
+docker compose exec airflow-scheduler airflow dags trigger log_anomaly_training \
+  -r s2r-train -c '{"git_ref": "feat/stage5-airflow", "force_train": true}'
+
+# 3. One at a time: two triggers a few seconds apart, then snapshots of
+#    `airflow dags list-runs log_anomaly_training` (s3-queue-snapshots.txt)
+docker compose exec airflow-scheduler airflow dags trigger log_anomaly_training \
+  -r s3-first-no-force -c '{"git_ref": "feat/stage5-airflow", "force_train": false}'
+docker compose exec airflow-scheduler airflow dags trigger log_anomaly_training \
+  -r s3-second-force -c '{"git_ref": "feat/stage5-airflow", "force_train": true}'
+
+# 4. Retry: stop the object store before train, start it again once train
+#    is up_for_retry (s4-timeline.txt). Run twice: s4-retry (commit 07cbb13,
+#    two retry layers) and s4-retry-final (commit e532659, Airflow's only).
+docker compose exec airflow-scheduler airflow dags trigger log_anomaly_training \
+  -r s4-retry-final -c '{"git_ref": "feat/stage5-airflow", "force_train": true}'
+docker compose stop objectstore
+#   ... wait for train: up_for_retry ...
+docker compose start objectstore
+
+# 5. Nothing left behind (s5-nothing-left.txt)
+docker compose exec airflow-scheduler du -sh /opt/airflow/workspaces
+docker compose exec airflow-scheduler bash -c 'ls -A /opt/airflow/workspaces | wc -l'
+du -sh .airflow/workspaces .airflow/logs
+
+# Run and task states, try numbers and key log lines (run-*.txt) come from the
+# Airflow REST API (/api/v2/dags/log_anomaly_training/dagRuns/<run_id> and
+# .../taskInstances) and the task logs under .airflow/logs, trimmed.
+# registry.txt: MlflowClient against http://127.0.0.1:5000.
+# resources.txt: docker stats --no-stream, docker image ls, docker system df -v.

@@ -1,0 +1,16 @@
+16:59:18 trigger s4-retry (git_ref=feat/stage5-airflow, force_train=true)
+16:59:22 docker compose stop objectstore
+ Container log-anomaly-objectstore-1 Stopped
+17:02:49 train: up_for_retry try=2
+17:02:49 docker compose start objectstore
+ Container log-anomaly-objectstore-1 Started
+17:03:47 DAG run: success; train: success try=2
+
+--- final (after removing the in-process retry layer)
+17:08:50 trigger s4-retry-final (git_ref=feat/stage5-airflow, force_train=true)
+17:08:53 docker compose stop objectstore
+ Container log-anomaly-objectstore-1 Stopped
+17:11:22 train: up_for_retry try=2
+17:11:22 docker compose start objectstore
+ Container log-anomaly-objectstore-1 Started
+17:12:19 DAG run: success; train: success try=2

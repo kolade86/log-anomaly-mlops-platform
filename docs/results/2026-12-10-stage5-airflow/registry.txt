@@ -1,0 +1,124 @@
+$ registry state after stage 5: log-anomaly-detector
+aliases: {'challenger': '6', 'champion': '1'}
+v1: run 39502fd664644321a240dd526112e8d6 (stage 4)
+v2: run f43bd4e6fd8547ec880439fa9e5cfeae (stage 4)
+
+v3: run dc5fd21468b84e2c9dd4a26ade162984  status FINISHED
+  run tag git_sha = 343da6fc1cf9ee1389b9ae235000eecd81d4495b
+  run tag git_dirty = false
+  run tag git_changes = []
+  run tag pipeline_key = a5bffbf623a9c754
+  run tag airflow_dag_run_id = s1-full-run
+  run tag git_ref = feat/stage5-airflow
+  run tag pipeline_outcome = registered
+  version tag dvc_md5_features_heldout = 4c3a19146898d14a9df85f7b0777ab12
+  version tag dvc_md5_features_train = 41124bf1f1970934946aaccf678d4ad2
+  version tag dvc_md5_parser = b1df2412a61c5fff716b06618e736283.dir
+  version tag feature_columns_sha256 = 29388b590eb547a9f6eff62b56073580677e56199ac8fda43a71bbe6a3da7729
+  version tag gate_champion = pass
+  version tag gate_champion_path = logged metrics
+  version tag gate_lineage = pass
+  version tag gate_quality = pass
+  version tag gate_reproducibility = pass
+  version tag gate_result = pass
+  version tag git_changes = []
+  version tag git_dirty = false
+  version tag git_sha = 343da6fc1cf9ee1389b9ae235000eecd81d4495b
+  version tag heldout_f1 = 0.5362273579013116
+  version tag heldout_fpr = 0.0008836143418509924
+  version tag heldout_precision = 0.9331521739130435
+  version tag heldout_recall = 0.376205083260298
+  version tag parser_version = 3a9ebcec2e195f80
+  version tag run_id = dc5fd21468b84e2c9dd4a26ade162984
+  version tag threshold = 0.6893409208003471
+  artifacts under pipeline/: ['pipeline/dvc.lock']
+
+v4: run c23f0094fae34f93899caa25dee939c0  status FINISHED
+  run tag git_sha = 07cbb1304e6806140171b91497627f463b2e16ec
+  run tag git_dirty = false
+  run tag git_changes = []
+  run tag pipeline_key = c25c4db75c8a18c9
+  run tag airflow_dag_run_id = s4-retry
+  run tag git_ref = feat/stage5-airflow
+  run tag pipeline_outcome = registered
+  version tag dvc_md5_features_heldout = 4c3a19146898d14a9df85f7b0777ab12
+  version tag dvc_md5_features_train = 41124bf1f1970934946aaccf678d4ad2
+  version tag dvc_md5_parser = b1df2412a61c5fff716b06618e736283.dir
+  version tag feature_columns_sha256 = 29388b590eb547a9f6eff62b56073580677e56199ac8fda43a71bbe6a3da7729
+  version tag gate_champion = pass
+  version tag gate_champion_path = logged metrics
+  version tag gate_lineage = pass
+  version tag gate_quality = pass
+  version tag gate_reproducibility = pass
+  version tag gate_result = pass
+  version tag git_changes = []
+  version tag git_dirty = false
+  version tag git_sha = 07cbb1304e6806140171b91497627f463b2e16ec
+  version tag heldout_f1 = 0.5362273579013116
+  version tag heldout_fpr = 0.0008836143418509924
+  version tag heldout_precision = 0.9331521739130435
+  version tag heldout_recall = 0.376205083260298
+  version tag parser_version = 3a9ebcec2e195f80
+  version tag run_id = c23f0094fae34f93899caa25dee939c0
+  version tag threshold = 0.6893409208003471
+  artifacts under pipeline/: ['pipeline/dvc.lock']
+
+v5: run 4881a3c4e70d406d8544bdc4fe5b9170  status FINISHED
+  run tag git_sha = e532659116c9007bd3534de51b436ae4c0a5b7ff
+  run tag git_dirty = false
+  run tag git_changes = []
+  run tag pipeline_key = a03532cd88754b42
+  run tag airflow_dag_run_id = s4-retry-final
+  run tag git_ref = feat/stage5-airflow
+  run tag pipeline_outcome = registered
+  version tag dvc_md5_features_heldout = 4c3a19146898d14a9df85f7b0777ab12
+  version tag dvc_md5_features_train = 41124bf1f1970934946aaccf678d4ad2
+  version tag dvc_md5_parser = b1df2412a61c5fff716b06618e736283.dir
+  version tag feature_columns_sha256 = 29388b590eb547a9f6eff62b56073580677e56199ac8fda43a71bbe6a3da7729
+  version tag gate_champion = pass
+  version tag gate_champion_path = logged metrics
+  version tag gate_lineage = pass
+  version tag gate_quality = pass
+  version tag gate_reproducibility = pass
+  version tag gate_result = pass
+  version tag git_changes = []
+  version tag git_dirty = false
+  version tag git_sha = e532659116c9007bd3534de51b436ae4c0a5b7ff
+  version tag heldout_f1 = 0.5362273579013116
+  version tag heldout_fpr = 0.0008836143418509924
+  version tag heldout_precision = 0.9331521739130435
+  version tag heldout_recall = 0.376205083260298
+  version tag parser_version = 3a9ebcec2e195f80
+  version tag run_id = 4881a3c4e70d406d8544bdc4fe5b9170
+  version tag threshold = 0.6893409208003471
+  artifacts under pipeline/: ['pipeline/dvc.lock']
+
+v6: run a6b3d7fe09234dc6b852cd549577d674  status FINISHED
+  run tag git_sha = 39bc16a61b90bc9376445113e8f144863fc014a5
+  run tag git_dirty = false
+  run tag git_changes = []
+  run tag pipeline_key = 301f60b52bb9db0d
+  run tag airflow_dag_run_id = s2r-train
+  run tag git_ref = feat/stage5-airflow
+  run tag pipeline_outcome = registered
+  version tag dvc_md5_features_heldout = 4c3a19146898d14a9df85f7b0777ab12
+  version tag dvc_md5_features_train = 41124bf1f1970934946aaccf678d4ad2
+  version tag dvc_md5_parser = b1df2412a61c5fff716b06618e736283.dir
+  version tag feature_columns_sha256 = 29388b590eb547a9f6eff62b56073580677e56199ac8fda43a71bbe6a3da7729
+  version tag gate_champion = pass
+  version tag gate_champion_path = logged metrics
+  version tag gate_lineage = pass
+  version tag gate_quality = pass
+  version tag gate_reproducibility = pass
+  version tag gate_result = pass
+  version tag git_changes = []
+  version tag git_dirty = false
+  version tag git_sha = 39bc16a61b90bc9376445113e8f144863fc014a5
+  version tag heldout_f1 = 0.5362273579013116
+  version tag heldout_fpr = 0.0008836143418509924
+  version tag heldout_precision = 0.9331521739130435
+  version tag heldout_recall = 0.376205083260298
+  version tag parser_version = 3a9ebcec2e195f80
+  version tag run_id = a6b3d7fe09234dc6b852cd549577d674
+  version tag threshold = 0.6893409208003471
+  artifacts under pipeline/: ['pipeline/dvc.lock']

@@ -1,7 +1,33 @@
-# Local platform: object store (SeaweedFS), Postgres and the MLflow tracking
-# server. Credentials come from .env (copy .env.example). Every published port
-# is bound to the loopback interface only.
+# Local platform: object store (SeaweedFS), Postgres, the MLflow tracking
+# server and Airflow (LocalExecutor). Credentials come from .env (copy
+# .env.example). Every published port is bound to the loopback interface only.
 name: log-anomaly
+
+x-airflow: &airflow
+  build:
+    context: .  # the repo root: the image installs the package (see .dockerignore)
+    dockerfile: docker/airflow/Dockerfile
+  image: log-anomaly/airflow:3.4.0
+  user: "50000:0"
+  environment: &airflow-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__PARALLELISM: "4"
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"  # schedule=None: runs only when triggered
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:?set AIRFLOW_FERNET_KEY in .env}
+    AIRFLOW__API__SECRET_KEY: ${AIRFLOW_API_SECRET_KEY:?set AIRFLOW_API_SECRET_KEY in .env}
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?set AIRFLOW_JWT_SECRET in .env}
+    AIRFLOW__API__WORKERS: "1"
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: admin:admin
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: >-
+      postgresql+psycopg2://${AIRFLOW_DB_USER}:${AIRFLOW_DB_PASSWORD}@postgres:5432/airflow
+  volumes:
+    - ./.airflow/logs:/opt/airflow/logs
+  depends_on:
+    postgres:
+      condition: service_healthy
+  restart: unless-stopped
 
 services:
   objectstore:
@@ -27,13 +53,15 @@ services:
     image: postgres:18.7-alpine
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?set POSTGRES_ADMIN_PASSWORD in .env}
-      # used once, by docker/postgres/init-mlflow.sh, to create MLflow's role and database
+      # used by docker/postgres/init-databases.sh: one role and database per application
       MLFLOW_DB_USER: ${MLFLOW_DB_USER:?set MLFLOW_DB_USER in .env}
       MLFLOW_DB_PASSWORD: ${MLFLOW_DB_PASSWORD:?set MLFLOW_DB_PASSWORD in .env}
+      AIRFLOW_DB_USER: ${AIRFLOW_DB_USER:?set AIRFLOW_DB_USER in .env}
+      AIRFLOW_DB_PASSWORD: ${AIRFLOW_DB_PASSWORD:?set AIRFLOW_DB_PASSWORD in .env}
     volumes:
       - postgres-data:/var/lib/postgresql  # Postgres 18+ keeps its data in a versioned subfolder
-      - ./docker/postgres/init-mlflow.sh:/docker-entrypoint-initdb.d/init-mlflow.sh:ro
-    # no host port: only the mlflow service talks to it
+      - ./docker/postgres/init-databases.sh:/docker-entrypoint-initdb.d/init-databases.sh:ro
+    # no host port: only MLflow and Airflow talk to it
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d mlflow"]
       interval: 5s
@@ -52,6 +80,9 @@ services:
       - --port=5000
       - --serve-artifacts
       - --artifacts-destination=s3://mlflow
+      # Host headers MLflow accepts (DNS-rebinding protection): the browser and
+      # host clients, plus Airflow's tasks, which reach it as mlflow:5000
+      - --allowed-hosts=127.0.0.1:*,localhost:*,mlflow:5000
     environment:
       MLFLOW_BACKEND_STORE_URI: postgresql://${MLFLOW_DB_USER}:${MLFLOW_DB_PASSWORD}@postgres:5432/mlflow
       # The server proxies artifacts, so clients never need storage credentials.
@@ -77,6 +108,90 @@ services:
       retries: 12
       start_period: 30s
     restart: unless-stopped
+
+  # --- Airflow 3, LocalExecutor: the minimum set of services ---------------
+  airflow-init:  # one-shot: migrate the metadata DB and create the training pool
+    <<: *airflow
+    command:
+      - bash
+      - -c
+      - >-
+        airflow db migrate &&
+        airflow pools set training 1 "the train task: one training run at a time"
+    restart: "no"
+
+  airflow-apiserver:  # UI, REST API, and the execution API the tasks talk to
+    <<: *airflow
+    command:
+      - bash
+      - -c
+      # SimpleAuthManager reads the admin password from this file (kept in the
+      # container only, written from .env at each start)
+      - >-
+        umask 077 &&
+        python -c 'import json, os; print(json.dumps({"admin": os.environ["AIRFLOW_ADMIN_PASSWORD"]}))'
+        > /opt/airflow/passwords.json &&
+        exec airflow api-server
+    environment:
+      <<: *airflow-env
+      AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:?set AIRFLOW_ADMIN_PASSWORD in .env}
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/passwords.json
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v2/monitor/health', timeout=4)"
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-scheduler:  # also runs the tasks (LocalExecutor)
+    <<: *airflow
+    command: ["airflow", "scheduler"]
+    environment:
+      <<: *airflow-env
+      AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+      # what the tasks need, as an Airflow connection and variables (never in the DAG)
+      AIRFLOW_CONN_OBJECTSTORE: >-
+        {"conn_type": "aws", "login": "${OBJECTSTORE_ACCESS_KEY}",
+        "password": "${OBJECTSTORE_SECRET_KEY}",
+        "extra": {"endpoint_url": "http://objectstore:8333"}}
+      AIRFLOW_VAR_MLFLOW_TRACKING_URI: http://mlflow:5000
+      AIRFLOW_VAR_PIPELINE_REPO_URL: ${PIPELINE_REPO_URL:?set PIPELINE_REPO_URL in .env}
+    volumes:
+      - ./.airflow/logs:/opt/airflow/logs
+      - ./.airflow/workspaces:/opt/airflow/workspaces  # one fresh clone per task, deleted after
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8974/health', timeout=4)"
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+      airflow-apiserver:
+        condition: service_healthy
+      mlflow:
+        condition: service_healthy
+
+  airflow-dag-processor:  # parses the DAG files
+    <<: *airflow
+    command: ["airflow", "dag-processor"]
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
 
 volumes:
   objectstore-data:

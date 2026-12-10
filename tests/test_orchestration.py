@@ -1,0 +1,302 @@
+"""The pipeline's orchestration logic, without Airflow (runs in CI)."""
+
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+from conftest import ROOT
+from log_anomaly.orchestration import pipeline
+from log_anomaly.orchestration.pipeline import (
+    Outcome,
+    PipelineError,
+    Settings,
+    Workspace,
+    capture_run_id,
+    outcome_from_register,
+    pipeline_key,
+    stage_data_deps,
+    stage_status,
+    summary_line,
+)
+from log_anomaly.training.train import changed_paths
+
+SHA = "0123456789abcdef0123456789abcdef01234567"
+RUN_ID = "39502fd664644321a240dd526112e8d6"
+
+
+def settings(tmp_path, repo_url="unused") -> Settings:
+    return Settings(
+        repo_url=repo_url,
+        workspace_root=tmp_path / "workspaces",
+        venv_bin=Path(sys.executable).parent,  # this venv has dvc (requirements-dev.txt)
+        mlflow_uri="http://mlflow.invalid:5000",
+        s3_endpoint="http://objectstore:8333",
+        s3_access_key="key",
+        s3_secret_key="secret",
+    )
+
+
+# the idempotency key
+
+
+def test_the_key_is_stable_and_changes_with_each_input():
+    key = pipeline_key(SHA, b"raw", b"params", False)
+    assert key == pipeline_key(SHA, b"raw", b"params", False)
+    assert len(key) == 16 and int(key, 16) >= 0
+    others = {
+        pipeline_key("f" * 40, b"raw", b"params", False),
+        pipeline_key(SHA, b"raw2", b"params", False),
+        pipeline_key(SHA, b"raw", b"params2", False),
+        pipeline_key(SHA, b"raw", b"params", True),
+    }
+    assert key not in others and len(others) == 4
+
+
+def test_data_version_is_the_raw_data_hash():
+    raw = (ROOT / "data" / "raw.dvc").read_bytes()
+    md5 = yaml.safe_load(raw)["outs"][0]["md5"]
+    assert pipeline.data_version(raw) == md5[:8]
+
+
+# which data each stage pulls (from the real dvc.yaml)
+
+
+@pytest.mark.parametrize(
+    ("stage", "expected"),
+    [
+        ("split", ["data/raw"]),
+        ("parse", ["data/splits/train.log"]),
+        (
+            "features",
+            [
+                "artifacts/parser",
+                "data/splits/train.log",
+                "data/splits/heldout.log",
+                "data/splits/ct.log",
+                "data/splits/blocks.csv",
+                "data/splits/summary.json",
+            ],
+        ),
+        (
+            "train",
+            [
+                "data/features/train.parquet",
+                "data/features/heldout.parquet",
+                "data/splits/blocks.csv",
+                "artifacts/parser",
+            ],
+        ),
+    ],
+)
+def test_stage_data_deps_skip_code(stage, expected):
+    dvc_yaml = yaml.safe_load((ROOT / "dvc.yaml").read_text())
+    assert stage_data_deps(dvc_yaml, stage, {"data/raw.dvc"}) == expected
+
+
+# reading DVC's and training's output
+
+
+def test_stage_status():
+    assert stage_status("Running stage 'train':\n> python -m ...", "train") == "ran"
+    assert stage_status("Stage 'parse' didn't change, skipping", "parse") == "skipped"
+    assert stage_status("Stage 'split' is cached - skipping run", "split") == "skipped"
+    with pytest.raises(PipelineError, match="can't tell"):
+        stage_status("Stage 'parse' didn't change, skipping", "train")
+
+
+def test_the_run_id_is_captured_from_the_train_output():
+    output = f"Running stage 'train':\nMLflow run {RUN_ID} in experiment log-anomaly\n"
+    assert capture_run_id(output) == RUN_ID
+    assert capture_run_id(output + output) == RUN_ID  # printed twice: still one run
+    with pytest.raises(PipelineError, match="found 0"):
+        capture_run_id("MLFLOW_TRACKING_URI is not set: skipped MLflow logging")
+    with pytest.raises(PipelineError, match="found 2"):
+        capture_run_id(output + output.replace(RUN_ID, "f" * 32))
+
+
+# outcomes: registered, rejected and already registered are successes
+
+
+def test_outcomes_that_end_the_task_successfully():
+    reg = outcome_from_register(0, {"outcome": "registered", "version": "3", "run_id": RUN_ID})
+    assert reg == Outcome("registered", "registered v3 (challenger)", RUN_ID, "3")
+    again = outcome_from_register(0, {"outcome": "already registered", "version": "3"})
+    assert again.message == "already registered as v3"
+    rejected = outcome_from_register(
+        1, {"outcome": "rejected", "reasons": ["quality: F1 short by 0.1", "lineage: missing x"]}
+    )
+    assert rejected.outcome == "rejected"
+    assert rejected.message == "rejected (quality: F1 short by 0.1; lineage: missing x)"
+
+
+@pytest.mark.parametrize(
+    ("code", "record"),
+    [
+        (2, {"outcome": "error", "error": "run abc not found"}),
+        (1, None),  # crashed before writing the outcome
+        (0, {"outcome": "rejected"}),  # inconsistent
+        (137, {}),  # killed
+    ],
+)
+def test_errors_fail_the_task(code, record):
+    with pytest.raises(PipelineError, match="registration failed"):
+        outcome_from_register(code, record)
+
+
+def test_register_without_a_new_training_run_is_up_to_date(tmp_path):
+    out = pipeline.register(settings(tmp_path), SHA, {"status": "skipped"}, "k", "r", "main")
+    assert out["outcome"] == "up to date" and "train stage was up to date" in out["message"]
+
+
+def test_summary_lines():
+    resolved = {"git_sha": SHA, "git_ref": "main", "data_version": "abcd1234", "key": "k1"}
+    stages = [
+        {"stage": "split", "status": "skipped"},
+        {"stage": "parse", "status": "skipped"},
+        {"stage": "features", "status": "skipped"},
+        {"stage": "train", "status": "ran"},
+    ]
+    line = summary_line(resolved, stages, {"message": "registered v3 (challenger)"}, None)
+    assert line == (
+        "commit 0123456 (main), data abcd1234, key k1: ran train; "
+        "skipped split, parse, features: registered v3 (challenger)"
+    )
+    done = summary_line(resolved, [None] * 4, None, {"outcome": "registered", "run_id": RUN_ID})
+    assert done.endswith("already processed: registered (run 39502fd6)")
+
+
+def test_retry_call_backs_off_then_gives_up():
+    calls, sleeps = [], []
+
+    def flaky():
+        calls.append(1)
+        if len(calls) < 3:
+            raise PipelineError("connection refused")
+        return "ok"
+
+    assert pipeline.retry_call(flaky, attempts=3, delay=1, sleep=sleeps.append) == "ok"
+    assert sleeps == [1, 2]  # exponential
+
+    def down():
+        raise PipelineError("down")
+
+    with pytest.raises(PipelineError):
+        pipeline.retry_call(down, 2, 1, sleeps.append)
+    with pytest.raises(ValueError):  # not transient: no retry
+        pipeline.retry_call(lambda: int("x"), 3, 1, sleeps.append)
+
+
+# the environment passed to pipeline commands
+
+
+def test_pipeline_commands_get_no_airflow_settings(tmp_path, monkeypatch):
+    monkeypatch.setenv("AIRFLOW__DATABASE__SQL_ALCHEMY_CONN", "postgresql://secret")
+    monkeypatch.setenv("AIRFLOW_CONN_OBJECTSTORE", "{...}")
+    monkeypatch.setenv("PYTHONPATH", "/somewhere")
+    s = settings(tmp_path)
+    env = s.env()
+    assert not [k for k in env if k.startswith("AIRFLOW")]
+    assert "PYTHONPATH" not in env  # the image's installed package (orchestration helpers)
+    assert env["PATH"].startswith(str(s.venv_bin))
+    assert env["AWS_ACCESS_KEY_ID"] == "key" and env["MLFLOW_TRACKING_URI"] == s.mlflow_uri
+    assert s.env(Path("/ws/src"))["PYTHONPATH"] == str(Path("/ws/src"))  # the commit's code
+
+
+# the dvc.lock hand-off, and the workspace against a real (local) Git repository
+
+
+def test_the_lock_hand_off_round_trips(tmp_path):
+    ws = Workspace(tmp_path, settings(tmp_path))
+    (tmp_path / "dvc.lock").write_text("committed\n")
+    ws.write_lock(None)  # the first task: keep the committed lock
+    assert ws.lock() == "committed\n"
+    lock = (ROOT / "dvc.lock").read_text(encoding="utf-8")
+    ws.write_lock(lock)
+    assert ws.lock() == lock and b"\r\n" not in (tmp_path / "dvc.lock").read_bytes()
+
+
+def _git(*args, cwd):
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+
+
+@pytest.fixture
+def repo(tmp_path):
+    """A tiny committed repository with the files resolve_ref reads."""
+    repo = tmp_path / "origin"
+    (repo / ".dvc").mkdir(parents=True)
+    (repo / ".dvc" / "config").write_text(
+        "[core]\n    remote = objectstore\n['remote \"objectstore\"']\n    url = s3://dvc\n"
+    )
+    (repo / "data").mkdir()
+    (repo / "data" / "raw.dvc").write_text("outs:\n- md5: 0123456789abcdef.dir\n  path: raw\n")
+    (repo / "params.yaml").write_text("train:\n  n_estimators: 200\n")
+    (repo / "dvc.lock").write_text("schema: '2.0'\nstages: {}\n")
+    (repo / ".gitignore").write_text("/.dvc/config.local\n")
+    _git("init", "-q", cwd=repo)
+    _git("add", ".", cwd=repo)
+    _git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "c", cwd=repo)
+    sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True)
+    return repo, sha.stdout.strip()
+
+
+def test_resolve_ref_pins_a_commit_and_leaves_no_workspace(tmp_path, repo):
+    origin, sha = repo
+    s = settings(tmp_path, origin.as_uri())
+    branch = subprocess.run(
+        ["git", "branch", "--show-current"], cwd=origin, capture_output=True, text=True
+    ).stdout.strip()
+    resolved = pipeline.resolve_ref(s, branch, force_train=True)
+    assert resolved["git_sha"] == sha
+    assert resolved["key"] == pipeline_key(
+        sha, (origin / "data/raw.dvc").read_bytes(), (origin / "params.yaml").read_bytes(), True
+    )
+    assert resolved["data_version"] == "01234567"
+    assert resolved["lock"] == (origin / "dvc.lock").read_text()
+    assert list(s.workspace_root.iterdir()) == []  # deleted after the task
+
+
+def test_the_workspace_is_deleted_when_a_step_fails(tmp_path, repo):
+    origin, sha = repo
+    s = settings(tmp_path, origin.as_uri())
+    with pytest.raises(RuntimeError, match="boom"), pipeline.workspace(s, sha, "split") as ws:
+        assert ws.sha == sha
+        config = (ws.root / ".dvc" / "config.local").read_text()
+        assert "http://objectstore:8333" in config and "secret" not in config  # no credentials
+        (ws.root / "big.bin").write_bytes(b"0" * 1024)
+        raise RuntimeError("boom")
+    assert list(s.workspace_root.iterdir()) == []
+
+
+def test_a_clone_failure_is_reported_once_for_airflow_to_retry(tmp_path, monkeypatch):
+    fetches = []
+    real_run = Workspace.run
+
+    def counting_run(self, cmd, code=False, check=True):
+        if cmd[:2] == ["git", "fetch"]:
+            fetches.append(1)
+        return real_run(self, cmd, code, check)
+
+    monkeypatch.setattr(Workspace, "run", counting_run)
+    monkeypatch.setattr(pipeline.time, "sleep", lambda _: None)
+    s = settings(tmp_path, (tmp_path / "missing").as_uri())
+    with pytest.raises(PipelineError, match="git fetch failed"):
+        pipeline.resolve_ref(s, "main", False)
+    assert len(fetches) == 1  # one retry layer: Airflow's
+    assert list(s.workspace_root.iterdir()) == []
+    with pytest.raises(PipelineError), pipeline.workspace(s, "main", "register", attempts=3):
+        pass
+    assert len(fetches) == 4  # the register task (never retried by Airflow) retries in process
+
+
+# git status -> changed paths (for the reproducibility gate)
+
+
+def test_changed_paths_from_porcelain():
+    porcelain = ' M dvc.lock\n?? notes.txt\nR  old.py -> src/new.py\n M "a b.py"\n'
+    assert changed_paths(porcelain) == ["dvc.lock", "notes.txt", "src/new.py", "a b.py"]
+    many = "".join(f" M f{i}.py\n" for i in range(30))
+    paths = changed_paths(many)
+    assert len(paths) == 20 and paths[-1] == "... and 11 more"

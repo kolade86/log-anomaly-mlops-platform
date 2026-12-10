@@ -157,6 +157,36 @@ def _git(*args: str) -> str | None:
         return None
 
 
+MAX_CHANGES = 20  # listed in the `git_changes` tag; more means "truncated"
+
+
+def changed_paths(porcelain: str) -> list[str]:
+    """Paths from `git status --porcelain` (v1), relative to the repo root."""
+    paths = []
+    for line in porcelain.splitlines():
+        if len(line) > 3:
+            path = line[3:].split(" -> ")[-1]  # a rename lists "old -> new"
+            paths.append(path.strip('"'))
+    if len(paths) > MAX_CHANGES:
+        paths = [*paths[: MAX_CHANGES - 1], f"... and {len(paths) - MAX_CHANGES + 1} more"]
+    return paths
+
+
+# set by the Airflow pipeline (log_anomaly.orchestration.pipeline.RUN_TAGS_ENV)
+RUN_TAGS_ENV = "LOG_ANOMALY_RUN_TAGS"
+PIPELINE_TAGS = ("pipeline_key", "airflow_dag_run_id", "git_ref")
+
+
+def pipeline_tags(environ=None) -> dict:
+    """The pipeline's tags for this run (from RUN_TAGS_ENV, JSON), so idempotency
+    and lineage don't depend on a step after training."""
+    raw = (os.environ if environ is None else environ).get(RUN_TAGS_ENV)
+    if not raw:
+        return {}
+    given = json.loads(raw)
+    return {name: str(given[name]) for name in PIPELINE_TAGS if given.get(name)}
+
+
 def lineage(lock_path: Path, parser: Parser) -> dict:
     """Tags tying a run to its code, data and parser."""
     lock = yaml.safe_load(lock_path.read_text(encoding="utf-8"))["stages"]
@@ -165,9 +195,13 @@ def lineage(lock_path: Path, parser: Parser) -> dict:
         return next(o["md5"] for o in lock[stage]["outs"] if o["path"] == path)
 
     status = _git("status", "--porcelain")
+    changes = None if status is None else changed_paths(status)
     return {
         "git_sha": _git("rev-parse", "HEAD") or "unknown",
-        "git_dirty": "unknown" if status is None else str(bool(status)).lower(),
+        "git_dirty": "unknown" if changes is None else str(bool(changes)).lower(),
+        # which paths: the reproducibility gate accepts a run whose only change is
+        # dvc.lock (the Airflow pipeline's hand-off between stages)
+        "git_changes": "unknown" if changes is None else json.dumps(changes[:MAX_CHANGES]),
         "dvc_md5_features_train": out_md5("features", "data/features/train.parquet"),
         "dvc_md5_features_heldout": out_md5("features", "data/features/heldout.parquet"),
         "dvc_md5_parser": out_md5("parse", "artifacts/parser"),
@@ -200,7 +234,11 @@ def log_run(
 
     metrics = result.metrics
     mlflow.set_experiment(EXPERIMENT)
-    with mlflow.start_run(run_name=run_name) as run, tempfile.TemporaryDirectory() as tmp:
+    # tags go on at creation, so even a run whose logging later fails carries them
+    with (
+        mlflow.start_run(run_name=run_name, tags=tags) as run,
+        tempfile.TemporaryDirectory() as tmp,
+    ):
         tmp = Path(tmp)
         mlflow.log_params({f"train.{k}": v for k, v in metrics["params"].items()})
         mlflow.log_params(
@@ -213,7 +251,6 @@ def log_run(
         columns = list(to_x(data.fit).columns)
         mlflow.set_tags(
             {
-                **tags,
                 "threshold": repr(result.threshold),
                 "feature_columns": ",".join(columns),
                 "feature_columns_sha256": metrics["feature_columns_sha256"],
@@ -298,7 +335,7 @@ def main(argv: list[str] | None = None) -> None:
 
     run_id = None
     if os.environ.get("MLFLOW_TRACKING_URI"):
-        tags = {**lineage(args.lock, parser), "run_kind": "train"}
+        tags = {**lineage(args.lock, parser), **pipeline_tags(), "run_kind": "train"}
         if overrides:
             tags["train_overrides"] = json.dumps(overrides, sort_keys=True)
         run_id = log_run(

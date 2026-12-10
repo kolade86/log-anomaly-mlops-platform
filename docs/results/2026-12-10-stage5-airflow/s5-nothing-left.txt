@@ -1,0 +1,10 @@
+$ docker compose exec airflow-scheduler du -sh /opt/airflow/workspaces; ls -A /opt/airflow/workspaces | wc -l
+0	/opt/airflow/workspaces
+0
+$ (any clone, DVC cache or outcome file anywhere else in the container)
+found: 0 outcome files
+1.2M	/tmp
+$ du -sh .airflow/workspaces .airflow/logs   (host)
+0	.airflow/workspaces
+576K	.airflow/logs
+workspace directories created by the 6 runs: 27 (each logged as deleted)
