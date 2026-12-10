@@ -32,9 +32,12 @@ jobs:
           cache-dependency-path: |
             pyproject.toml
             requirements-dev.txt
+            requirements-fit.txt
 
       - name: Install dependencies
-        run: pip install -e . -r requirements-dev.txt
+        run: |
+          pip install -e . -r requirements-dev.txt
+          pip install --no-deps -r requirements-fit.txt  # drain3 pins clash with MLflow
 
       - name: pre-commit
         run: pre-commit run --all-files --show-diff-on-failure

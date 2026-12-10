@@ -1,0 +1,49 @@
+{
+  "params": {
+    "validation_fraction": 0.1,
+    "n_estimators": 200,
+    "max_samples": 256,
+    "max_features": 1.0,
+    "random_state": 42,
+    "alert_rate": 0.03
+  },
+  "threshold": 0.6893409208003471,
+  "feature_columns_sha256": "29388b590eb547a9f6eff62b56073580677e56199ac8fda43a71bbe6a3da7729",
+  "n_features": 46,
+  "rows": {
+    "fit": 310532,
+    "validation": 34504,
+    "heldout": 143765
+  },
+  "validation": {
+    "precision": 0.5078369905956113,
+    "recall": 0.5557461406518011,
+    "f1": 0.5307125307125307,
+    "fpr": 0.009256802570678931,
+    "alert_rate": 0.018490609784372825,
+    "roc_auc": 0.9415361381249936,
+    "average_precision": 0.3362922270511576,
+    "tp": 324,
+    "fp": 314,
+    "fn": 259,
+    "tn": 33607,
+    "blocks": 34504,
+    "anomalies": 583
+  },
+  "heldout": {
+    "precision": 0.9331521739130435,
+    "recall": 0.376205083260298,
+    "f1": 0.5362273579013116,
+    "fpr": 0.0008836143418509924,
+    "alert_rate": 0.012798664487183945,
+    "roc_auc": 0.978742805101767,
+    "average_precision": 0.7540297424911577,
+    "tp": 1717,
+    "fp": 123,
+    "fn": 2847,
+    "tn": 139078,
+    "blocks": 143765,
+    "anomalies": 4564
+  },
+  "parser_version": "3a9ebcec2e195f80"
+}

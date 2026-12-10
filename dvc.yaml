@@ -4,6 +4,7 @@ stages:
     deps:
       - data/raw
       - src/log_anomaly/data/split.py
+      - src/log_anomaly/patterns.py
     params:
       - split
     outs:
@@ -18,7 +19,7 @@ stages:
     deps:
       - data/splits/train.log
       - src/log_anomaly/parsing
-      - src/log_anomaly/data/split.py  # the block-ID rule
+      - src/log_anomaly/patterns.py  # the block-ID rule
     params:
       - parser
     outs:
@@ -36,7 +37,7 @@ stages:
       - data/splits/summary.json  # row and anomaly counts are checked against it
       - src/log_anomaly/features
       - src/log_anomaly/parsing
-      - src/log_anomaly/data/split.py
+      - src/log_anomaly/patterns.py
     outs:
       - data/features/train.parquet
       - data/features/heldout.parquet
@@ -44,3 +45,18 @@ stages:
     metrics:
       - data/features/features_summary.json
       - data/features/features_timing.json
+  train:
+    cmd: python -m log_anomaly.training.train
+    deps:
+      - data/features/train.parquet
+      - data/features/heldout.parquet
+      - data/splits/blocks.csv
+      - artifacts/parser
+      - src/log_anomaly  # the model ships the whole package (code_paths)
+    params:
+      - train
+    outs:
+      - artifacts/model
+    metrics:
+      - artifacts/train_metrics.json
+      - artifacts/train_timing.json

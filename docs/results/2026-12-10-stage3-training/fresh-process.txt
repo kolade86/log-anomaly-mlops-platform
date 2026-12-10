@@ -1,0 +1,17 @@
+Fresh Python process, cwd outside the repo, the repo's src/ removed from sys.path:
+$ python fresh_load.py runs:/dffdb468e4e2414a97382ca540c02d07/model three_blocks.csv
+log_anomaly loaded from: <TEMP>\tmp7xvff7z7\model\code\log_anomaly\__init__.py
+cwd: <a scratch folder outside the repo>
+block_id,score,is_anomaly,unknown_lines,n_lines
+blk_811352364573070829,0.51933350573814652,False,0,13
+blk_-6177349282656117258,0.74930486244851979,True,0,4
+blk_-2074647664485597823,0.76166182385204906,True,2,46
+
+Same 3 blocks through artifacts/model (the DVC output), in the repo environment:
+block_id,score,is_anomaly,unknown_lines,n_lines
+blk_811352364573070829,0.51933350573814652,False,0,13
+blk_-6177349282656117258,0.74930486244851979,True,0,4
+blk_-2074647664485597823,0.76166182385204906,True,2,46
+
+Direct pipeline (heldout.parquet features -> estimator, repr):
+0.5193335057381465, 0.7493048624485198, 0.7616618238520491

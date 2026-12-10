@@ -7,7 +7,7 @@ parser:
   # Masks, applied to each line's content in this order before template mining.
   masks:
     - mask: "<BLK>"
-      pattern: 'blk_-?\d+'  # must equal the block-ID rule in log_anomaly.data.split
+      pattern: 'blk_-?\d+'  # must equal BLOCK_ID_PATTERN in log_anomaly.patterns
     - mask: "<IP>"
       pattern: '(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?![\d.])'  # IPv4, optional port
     - mask: "<NUM>"
@@ -16,3 +16,16 @@ parser:
   sim_th: 0.5
   depth: 4
   max_children: 100
+
+train:
+  # The last 10% of train blocks by first-seen time choose the threshold; the
+  # model is fitted on the first 90%. Held-out is the fixed benchmark.
+  validation_fraction: 0.10
+  # scikit-learn IsolationForest
+  n_estimators: 200
+  max_samples: 256
+  max_features: 1.0
+  random_state: 42
+  # Threshold: the validation-score quantile that flags this share of blocks
+  # (no labels involved).
+  alert_rate: 0.03

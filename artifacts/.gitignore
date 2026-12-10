@@ -1,2 +1,5 @@
 /parser
 /parse_metrics.json
+/model
+/train_metrics.json
+/train_timing.json

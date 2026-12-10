@@ -1,0 +1,9 @@
+# Drain3, needed only to fit the parser (the DVC `parse` stage), never to match.
+# drain3 0.9.11 pins cachetools==4.2.1, which can't be installed alongside
+# MLflow (cachetools>=5,<8). drain3.drain works with the cachetools MLflow
+# brings, so install drain3 without its pins, plus the one other package its
+# __init__ imports (jsonpickle, at drain3's own pinned version):
+#
+#   pip install --no-deps -r requirements-fit.txt
+drain3==0.9.11
+jsonpickle==1.5.1

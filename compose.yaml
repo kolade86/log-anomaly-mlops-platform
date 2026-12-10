@@ -1,6 +1,6 @@
-# Local S3-compatible object store for DVC (SeaweedFS, single process).
-# Credentials come from .env (copy .env.example). The S3 API is published on
-# the loopback interface only.
+# Local platform: object store (SeaweedFS), Postgres and the MLflow tracking
+# server. Credentials come from .env (copy .env.example). Every published port
+# is bound to the loopback interface only.
 name: log-anomaly
 
 services:
@@ -23,6 +23,63 @@ services:
       start_period: 20s
     restart: unless-stopped
 
+  postgres:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?set POSTGRES_ADMIN_PASSWORD in .env}
+      # used once, by docker/postgres/init-mlflow.sh, to create MLflow's role and database
+      MLFLOW_DB_USER: ${MLFLOW_DB_USER:?set MLFLOW_DB_USER in .env}
+      MLFLOW_DB_PASSWORD: ${MLFLOW_DB_PASSWORD:?set MLFLOW_DB_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql  # Postgres 18+ keeps its data in a versioned subfolder
+      - ./docker/postgres/init-mlflow.sh:/docker-entrypoint-initdb.d/init-mlflow.sh:ro
+    # no host port: only the mlflow service talks to it
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d mlflow"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+  mlflow:
+    build: docker/mlflow
+    image: log-anomaly/mlflow:3.18.1
+    command:
+      - mlflow
+      - server
+      - --host=0.0.0.0
+      - --port=5000
+      - --serve-artifacts
+      - --artifacts-destination=s3://mlflow
+    environment:
+      MLFLOW_BACKEND_STORE_URI: postgresql://${MLFLOW_DB_USER}:${MLFLOW_DB_PASSWORD}@postgres:5432/mlflow
+      # The server proxies artifacts, so clients never need storage credentials.
+      MLFLOW_S3_ENDPOINT_URL: http://objectstore:8333
+      AWS_ACCESS_KEY_ID: ${OBJECTSTORE_ACCESS_KEY}
+      AWS_SECRET_ACCESS_KEY: ${OBJECTSTORE_SECRET_KEY}
+      AWS_DEFAULT_REGION: us-east-1  # required by boto3; nothing here talks to AWS
+    ports:
+      - "127.0.0.1:5000:5000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      objectstore:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=4)"
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
+
 volumes:
   objectstore-data:
     name: log-anomaly_objectstore-data
+  postgres-data:
+    name: log-anomaly_postgres-data

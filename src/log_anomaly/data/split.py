@@ -23,8 +23,9 @@ from pathlib import Path
 
 import yaml
 
+from log_anomaly.patterns import BLOCK_RE_BYTES as BLOCK_RE
+
 SPLITS = ("train", "heldout", "ct")
-BLOCK_RE = re.compile(rb"blk_-?\d+")
 TS_RE = re.compile(rb"^(\d{6}) (\d{6})(?=\s)")
 TS_FORMAT = "%y%m%d %H%M%S"
 
