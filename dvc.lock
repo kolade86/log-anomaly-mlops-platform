@@ -166,9 +166,9 @@ stages:
       size: 33042846
     - path: src/log_anomaly
       hash: md5
-      md5: a562df738422cebf5f568c3b0d08a4e0.dir
-      size: 192851
-      nfiles: 35
+      md5: e50fa1eaefac331bf27a01d3ed4e3718.dir
+      size: 75157
+      nfiles: 18
     params:
       params.yaml:
         train:
@@ -181,7 +181,7 @@ stages:
     outs:
     - path: artifacts/model
       hash: md5
-      md5: efaabf79144344a94edf4a0cbe9e918a.dir
+      md5: 630cc29794dc4a4db7a7ac40e524dee7.dir
       size: 5188084
       nfiles: 29
     - path: artifacts/train_metrics.json
@@ -190,5 +190,5 @@ stages:
       size: 1212
     - path: artifacts/train_timing.json
       hash: md5
-      md5: a86dc5b604f5612c6d531ed68f32bdc2
+      md5: 99a5868e6b8b8791ab927c8a01c4b5e5
       size: 51
