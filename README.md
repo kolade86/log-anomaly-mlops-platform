@@ -13,7 +13,7 @@ rollback, and monitoring against SLOs.
 |---|---|---|
 | 0 | Sandbox capability check; repo, Python env, pre-commit, CI skeleton | done ([evidence](docs/results/2026-12-07-sandbox-probe/)) |
 | 1 | HDFS data + DVC; train / held-out / CT-slice split | done ([evidence](docs/results/2026-12-10-stage1-data/)) |
-| 2 | Parser (Drain3) + features, shared by training and serving | planned |
+| 2 | Parser (Drain3) + features, shared by training and serving | done ([evidence](docs/results/2026-12-10-stage2-parser-features/)) |
 | 3 | Training + evaluation + MLflow tracking | planned |
 | 4 | Gate + registry (aliases) + lineage tags | planned |
 | 5 | Airflow DAG | planned |
@@ -58,20 +58,38 @@ dvc config --local cache.type hardlink,copy
 ```
 
 Then either pull the versioned data from the object store, or, on a fresh store,
-download it from Zenodo and rebuild the split:
+download it from Zenodo and rebuild the pipeline:
 
 ```bash
-dvc pull                                  # data/raw and data/splits, byte-identical
+dvc pull                                  # the raw data and every stage's outputs, byte-identical
 
 python -m log_anomaly.data.download       # or: download, verify against config/dataset-manifest.json
-dvc add data/raw && dvc repro            #     re-track the raw data, rebuild the split,
-dvc push                                  #     and store both in the object store
+dvc add data/raw && dvc repro            #     re-track the raw data, rebuild every stage,
+dvc push                                  #     and store it all in the object store
 ```
 
 The split is by time, by block: blocks are ordered by when they first appear
 and cut 60 / 25 / 15 into train, held-out (replayed through the API later) and
 CT (published later as a new data version). See `params.yaml` and
 `data/splits/summary.json`.
+
+### Pipeline so far
+
+```
+data/raw.dvc ──► split ──► parse ──► features
+                   └──────────────────►┘
+```
+
+- **split:** HDFS.log → train / held-out / CT by time, by block (`data/splits/`).
+- **parse:** Drain3 learns log templates from **train only** and freezes them
+  (`artifacts/parser/`). Matching never adds a template; a line that fits none
+  counts as `unknown`.
+- **features:** one row per block, a count per template plus `unknown` and
+  `n_lines` (`data/features/*.parquet`). Training and the API use the same
+  function.
+
+`dvc repro` reruns only the stages whose code, parameters or inputs changed;
+`dvc dag` draws the graph.
 
 ## Cleaning up
 

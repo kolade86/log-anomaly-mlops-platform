@@ -13,3 +13,34 @@ stages:
       - data/splits/blocks.csv
     metrics:
       - data/splits/summary.json
+  parse:
+    cmd: python -m log_anomaly.parsing.templates
+    deps:
+      - data/splits/train.log
+      - src/log_anomaly/parsing
+      - src/log_anomaly/data/split.py  # the block-ID rule
+    params:
+      - parser
+    outs:
+      - artifacts/parser
+    metrics:
+      - artifacts/parse_metrics.json
+  features:
+    cmd: python -m log_anomaly.features.counts
+    deps:
+      - artifacts/parser
+      - data/splits/train.log
+      - data/splits/heldout.log
+      - data/splits/ct.log
+      - data/splits/blocks.csv
+      - data/splits/summary.json  # row and anomaly counts are checked against it
+      - src/log_anomaly/features
+      - src/log_anomaly/parsing
+      - src/log_anomaly/data/split.py
+    outs:
+      - data/features/train.parquet
+      - data/features/heldout.parquet
+      - data/features/ct.parquet
+    metrics:
+      - data/features/features_summary.json
+      - data/features/features_timing.json

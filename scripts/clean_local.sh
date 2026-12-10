@@ -5,7 +5,8 @@
 #   scripts/clean_local.sh --dry-run   only list
 #   scripts/clean_local.sh             delete what `dvc pull` or the download
 #                                      can restore: data/download, data/raw,
-#                                      data/splits, .dvc/cache, .dvc/tmp
+#                                      data/splits, data/features, artifacts,
+#                                      .dvc/cache, .dvc/tmp
 #   scripts/clean_local.sh --all       also delete the object store (its Docker
 #                                      volume) and the SeaweedFS image; the data
 #                                      must then be downloaded again
@@ -28,7 +29,7 @@ case "${1:-}" in
   *) echo "unknown option: $1 (use --dry-run or --all)" >&2; exit 2 ;;
 esac
 
-LOCAL_PATHS=(data/download data/raw data/splits .dvc/cache .dvc/tmp)
+LOCAL_PATHS=(data/download data/raw data/splits data/features artifacts .dvc/cache .dvc/tmp)
 KEPT_PATHS=(.venv .env .dvc/config.local)
 VOLUME=log-anomaly_objectstore-data
 IMAGE=$(sed -n 's/^ *image: *//p' compose.yaml | head -1)

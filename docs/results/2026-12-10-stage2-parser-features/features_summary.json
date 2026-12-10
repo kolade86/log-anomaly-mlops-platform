@@ -1,0 +1,42 @@
+{
+  "parser_version": "3a9ebcec2e195f80",
+  "n_templates": 44,
+  "splits": {
+    "train": {
+      "rows": 345036,
+      "lines": 7286422,
+      "unknown_lines": 0,
+      "unknown_rate": 0.0,
+      "malformed_lines": 0,
+      "lines_without_block": 0,
+      "unlabelled_rows": 0,
+      "anomalies": 11158,
+      "anomaly_rate": 0.032339,
+      "matches_stage1": true
+    },
+    "heldout": {
+      "rows": 143765,
+      "lines": 2540827,
+      "unknown_lines": 15,
+      "unknown_rate": 5.9e-06,
+      "malformed_lines": 0,
+      "lines_without_block": 0,
+      "unlabelled_rows": 0,
+      "anomalies": 4564,
+      "anomaly_rate": 0.031746,
+      "matches_stage1": true
+    },
+    "ct": {
+      "rows": 86260,
+      "lines": 1348380,
+      "unknown_lines": 0,
+      "unknown_rate": 0.0,
+      "malformed_lines": 0,
+      "lines_without_block": 0,
+      "unlabelled_rows": 0,
+      "anomalies": 1116,
+      "anomaly_rate": 0.012938,
+      "matches_stage1": true
+    }
+  }
+}

@@ -1,0 +1,56 @@
+Stage 2 run, 10 Dec 2026 (Windows 11, Git Bash, Python 3.12.10, DVC 3.67.1,
+drain3 0.9.11, pandas 3.1.2, pyarrow 26.0.1). Trimmed output.
+
+$ dvc repro
+'data\raw.dvc' didn't change, skipping
+Stage 'split' didn't change, skipping
+Running stage 'parse':
+> python -m log_anomaly.parsing.templates
+{
+  "parser_version": "3a9ebcec2e195f80",
+  "n_templates": 44,
+  "lines": 7286422,
+  "malformed_lines": 0,
+  "distinct_masked_contents": 159,
+  "train_lines_unmatched_after_freeze": 0,
+  "distinct_contents_where_drain3_match_disagrees": 0,
+  ...
+}
+Running stage 'features':
+> python -m log_anomaly.features.counts
+train: 345036 rows, 7286422 lines in 58.3 s
+heldout: 143765 rows, 2540827 lines in 21.3 s
+ct: 86260 rows, 1348380 lines in 11.6 s
+real    2m26.5s
+
+$ sha256sum artifacts/parser/* data/features/*.parquet data/features/features_summary.json \
+    > sha256-run1.txt
+
+$ dvc repro --force --single-item parse
+Running stage 'parse':
+real    0m51.4s
+$ dvc repro --force --single-item features
+Running stage 'features':
+train: 345036 rows, 7286422 lines in 61.9 s
+heldout: 143765 rows, 2540827 lines in 21.1 s
+ct: 86260 rows, 1348380 lines in 11.2 s
+real    1m36.2s
+
+$ sha256sum ... > sha256-run2.txt
+$ diff sha256-run1.txt sha256-run2.txt
+(no differences: 6 of 6 files identical)
+
+$ cat artifacts/parse_metrics.json            # timing of the forced run
+  "seconds": 50.0,
+  "lines_per_second": 145609
+$ cat data/features/features_timing.json
+  "total": { "seconds": 94.2, "lines_per_second": 118637 }
+
+$ dvc status
+Data and pipelines are up to date.
+$ dvc push
+9 files pushed
+
+$ du -sh artifacts/parser data/features
+9.0K    artifacts/parser
+11M     data/features
