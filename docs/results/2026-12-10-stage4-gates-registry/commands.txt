@@ -1,0 +1,179 @@
+Stage 4 run, 10 Dec 2026 (Windows 11, Git Bash, Docker Desktop, Python 3.12.10,
+DVC 3.67.1, MLflow 3.18.1, scikit-learn 1.10.0, skops 0.16.0). Trimmed output.
+Every command ran with the .env loaded (MLFLOW_TRACKING_URI=http://127.0.0.1:5000)
+on branch feat/stage4-gates-registry, against the local MLflow, Postgres and
+SeaweedFS services from stage 3.
+
+== 0. Code committed first, so training runs are clean
+$ git log --oneline -1
+f01140e feat: stage 4 code, gates, registry with aliases, pickle-free model
+$ git status --porcelain
+(empty)
+$ python -m mlflow ... search_registered_models()
+[]                                                    (empty registry)
+
+== 1a. First attempt: dvc repro -> refused by the reproducibility gate
+$ dvc repro
+Stage 'split' didn't change, skipping
+Running stage 'parse':                  <- not expected: no parser code changed
+Updating lock file 'dvc.lock'           <- the tree is now dirty
+Running stage 'features':
+Updating lock file 'dvc.lock'
+Running stage 'train':
+MLflow run c92816e4fa04477294605b34bbddd4ad in experiment log-anomaly
+$ python -m log_anomaly.registry.register --latest-train
+run c92816e4fa04477294605b34bbddd4ad
+  [pass] quality: held-out F1 0.5362 >= 0.5000 and FPR 0.0884% <= 1.0000%
+  [pass] champion: no champion: quality gate only
+  [fail] reproducibility: the run was trained from uncommitted changes (git_dirty=true) on commit f01140e: commit, then retrain
+  [pass] lineage: all 7 lineage tags present
+NOT registered: failed reproducibility (gate report: gates/gate_report.json)
+
+Cause: DVC hashed __pycache__/*.pyc inside the code dependencies
+(src/log_anomaly/parsing had 3 .py + 3 .pyc files). Bytecode is rewritten
+whenever Python recompiles, so the dependency hashes drifted and parse and
+features re-ran; DVC rewrites dvc.lock after each stage, so the tree was dirty
+by the time train ran.
+$ git diff e7f5221 --stat -- src/log_anomaly/parsing src/log_anomaly/features
+(empty: no source change)
+Fix: .dvcignore ignores __pycache__/ and *.pyc. The parser and features
+outputs kept their hashes; only timing files changed.
+$ dvc repro features                    # parse + features once, with the new hashing
+$ git commit -m "fix: DVC ignores Python bytecode, ..."     -> 7b515d4
+
+== 1b. The first model: v1, challenger
+$ dvc repro
+'data\raw.dvc' didn't change, skipping
+Stage 'split' didn't change, skipping
+Stage 'parse' didn't change, skipping
+Stage 'features' didn't change, skipping
+Running stage 'train':
+> python -m log_anomaly.training.train
+MLflow run 39502fd664644321a240dd526112e8d6 in experiment log-anomaly
+Updating lock file 'dvc.lock'
+$ sha256sum artifacts/train_metrics.json ../stage3/train_metrics.json
+5ad87745d4fc1618...  (identical to stage 3: the skops/models-from-code
+                      packaging changed no metric)
+$ python -m log_anomaly.registry.register --latest-train
+Created version '1' of model 'log-anomaly-detector'.
+run 39502fd664644321a240dd526112e8d6
+  [pass] quality: held-out F1 0.5362 >= 0.5000 and FPR 0.0884% <= 1.0000%
+  [pass] champion: no champion: quality gate only
+  [pass] reproducibility: trained from clean commit 7b515d4
+  [pass] lineage: all 7 lineage tags present
+registered log-anomaly-detector v1, alias challenger (champion: none)
+exit 0
+$ git commit dvc.lock                                       -> 507a642
+$ dvc push
+14 files pushed
+$ dvc status
+Data and pipelines are up to date.
+$ git commit scripts/promote.py (table widths)              -> b8beb8e
+
+== 2. Promote v1 (run by hand; "y" typed at the prompt)
+$ python scripts/promote.py --version 1
+                          candidate v1                                champion (none)
+aliases                   challenger                                  -
+run_id                    39502fd664644321a240dd526112e8d6            -
+held-out F1               0.5362                                      -
+held-out precision        0.9332                                      -
+held-out recall           0.3762                                      -
+held-out FPR              0.0884%                                     -
+threshold                 0.6893409208003471                          -
+gate_result               pass                                        -
+gate_quality              pass                                        -
+gate_champion             pass                                        -
+gate_champion_path        none                                        -
+gate_reproducibility      pass                                        -
+gate_lineage              pass                                        -
+git_sha                   7b515d42797c20852e053c034b233ccba693f87d    -
+dvc_md5_features_train    41124bf1f1970934946aaccf678d4ad2            -
+dvc_md5_features_heldout  4c3a19146898d14a9df85f7b0777ab12            -
+dvc_md5_parser            b1df2412a61c5fff716b06618e736283.dir        -
+parser_version            3a9ebcec2e195f80                            -
+previous_champion         -                                           -
+Promote log-anomaly-detector v1 to champion? [y/N] y
+champion -> v1 (previous_champion: none); challenger cleared
+
+== 3. A weak model: rejected by the quality gate
+$ python -m log_anomaly.training.train --set n_estimators=5 --set max_samples=16 \
+      --run-name weak --model-out <tmp>/model --metrics-out <tmp>/m.json --timing-out <tmp>/t.json
+MLflow run 5c6cf81c2dac4f7699d4c96635f9a773 in experiment log-anomaly
+                         (tag train_overrides={"max_samples": 16, "n_estimators": 5};
+                          params.yaml and the DVC outputs untouched)
+$ python -m log_anomaly.registry.register --latest-train
+run 5c6cf81c2dac4f7699d4c96635f9a773
+  [fail] quality: held-out F1 0.0526 is below the minimum 0.5000 (short by 0.4474); held-out FPR 2.3858% is above the maximum 1.0000% (over by 1.3858%)
+  [fail] champion: candidate held-out F1 0.0526 vs champion v1 0.5362 (needs >= 0.5362; compared on logged metrics: same benchmark: held-out features 4c3a1914, parser 3a9ebcec2e195f80): short by 0.4836
+  [pass] reproducibility: trained from clean commit b8beb8e
+  [pass] lineage: all 7 lineage tags present
+NOT registered: failed quality, champion (gate report: gates/gate_report.json)
+exit 1
+
+== 4. A dirty run: rejected by the reproducibility gate
+$ echo "# stage 4 demo: an uncommitted change (reverted right after)" >> src/log_anomaly/training/evaluate.py
+$ git status --porcelain
+ M src/log_anomaly/training/evaluate.py
+$ python -m log_anomaly.training.train --run-name dirty --model-out <tmp>/model ...
+MLflow run a1cce77b0e394219bf81614433a265e1 in experiment log-anomaly
+$ python -m log_anomaly.registry.register --latest-train
+run a1cce77b0e394219bf81614433a265e1
+  [pass] quality: held-out F1 0.5362 >= 0.5000 and FPR 0.0884% <= 1.0000%
+  [pass] champion: candidate held-out F1 0.5362 vs champion v1 0.5362 (needs >= 0.5362; compared on logged metrics: same benchmark: held-out features 4c3a1914, parser 3a9ebcec2e195f80): a tie, which passes
+  [fail] reproducibility: the run was trained from uncommitted changes (git_dirty=true) on commit b8beb8e: commit, then retrain
+  [pass] lineage: all 7 lineage tags present
+NOT registered: failed reproducibility (gate report: gates/gate_report.json)
+exit 1
+$ git checkout -- src/log_anomaly/training/evaluate.py
+$ git status --porcelain
+(empty)
+
+== 5. A tie from the clean commit: v2, challenger
+$ python -m log_anomaly.training.train --model-out <tmp>/model ...      # params.yaml defaults
+MLflow run f43bd4e6fd8547ec880439fa9e5cfeae in experiment log-anomaly
+$ sha256sum <tmp>/train_metrics.json artifacts/train_metrics.json
+5ad87745d4fc1618...  5ad87745d4fc1618...  (identical metrics)
+$ python -m log_anomaly.registry.register --latest-train
+Created version '2' of model 'log-anomaly-detector'.
+run f43bd4e6fd8547ec880439fa9e5cfeae
+  [pass] quality: held-out F1 0.5362 >= 0.5000 and FPR 0.0884% <= 1.0000%
+  [pass] champion: candidate held-out F1 0.5362 vs champion v1 0.5362 (needs >= 0.5362; compared on logged metrics: same benchmark: held-out features 4c3a1914, parser 3a9ebcec2e195f80): a tie, which passes
+  [pass] reproducibility: trained from clean commit b8beb8e
+  [pass] lineage: all 7 lineage tags present
+registered log-anomaly-detector v2, alias challenger (champion: v1)
+exit 0
+
+== 6. Idempotency
+$ python -m log_anomaly.registry.register --run-id f43bd4e6fd8547ec880439fa9e5cfeae
+run f43bd4e6fd8547ec880439fa9e5cfeae is already registered as log-anomaly-detector v2: no change
+exit 0
+$ (registry) aliases: {'challenger': '2', 'champion': '1'}; versions: v1, v2
+
+== 7. Promote v2, then roll back (run by hand; "y" typed at each prompt)
+$ python scripts/promote.py --version 2
+                          candidate v2                                champion v1
+aliases                   challenger                                  champion
+run_id                    f43bd4e6fd8547ec880439fa9e5cfeae            39502fd664644321a240dd526112e8d6
+held-out F1               0.5362                                      0.5362
+...                       (same metrics, gates and data hashes)
+gate_champion_path        logged metrics                              none
+git_sha                   b8beb8e6196309d6d791e5392aca44a039754529    7b515d42797c20852e053c034b233ccba693f87d
+previous_champion         -                                           none
+Promote log-anomaly-detector v2 to champion? [y/N] y
+champion -> v2 (previous_champion: 1); challenger cleared
+$ python scripts/promote.py --rollback
+                          champion v2                                 roll back to v1
+aliases                   champion                                    -
+...
+previous_champion         1                                           none
+Point champion back at v1? [y/N] y
+champion -> v1 (rolled back from v2)
+
+== 8. The registered model: no pickle, loads in a fresh process, re-score path
+$ cd <empty temp dir> && python -I model_check.py      (full output: model-check.txt)
+MLFLOW_ALLOW_PICKLE_DESERIALIZATION = false
+models:/log-anomaly-detector@champion: 29 files; pickle by name: []; pickle by content: []
+loaded with log_anomaly.serving_model.LogAnomalyModel | estimator IsolationForest
+log_anomaly imported from: code/log_anomaly (inside the downloaded model, not the repo)
+parity on 200,000 held-out lines (15,187 blocks): registered champion vs artifacts/model: identical
+re-score of v1 on all held-out raw lines: F1 0.5362273579 in 26 s (logged: 0.5362273579)

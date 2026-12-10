@@ -29,3 +29,9 @@ train:
   # Threshold: the validation-score quantile that flags this share of blocks
   # (no labels involved).
   alert_rate: 0.03
+
+gate:
+  # A run is registered only if it passes every gate (log_anomaly.registry.gates).
+  min_heldout_f1: 0.50   # quality: held-out F1 at least this
+  max_heldout_fpr: 0.01  # quality: held-out false-positive rate at most this (alert fatigue)
+  min_champion_improvement: 0.0  # champion: F1 >= champion F1 + this (0.0: a tie passes)

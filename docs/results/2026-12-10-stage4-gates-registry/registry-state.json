@@ -1,0 +1,71 @@
+{
+  "name": "log-anomaly-detector",
+  "description": "Isolation Forest on Drain3 template counts per HDFS block. The model ships its own parser and feature code. Versions are registered only after passing the gates (log_anomaly.registry.gates); `challenger` = newest passing version, `champion` = promoted by a person (scripts/promote.py).",
+  "aliases": {
+    "champion": "1"
+  },
+  "versions": [
+    {
+      "version": "1",
+      "aliases": [
+        "champion"
+      ],
+      "run_id": "39502fd664644321a240dd526112e8d6",
+      "source": "models:/m-186f09d2868d4b13a59ebbcded8c12a5",
+      "status": "READY",
+      "description": "Held-out F1 0.5362 (precision 0.9332, recall 0.3762, FPR 0.0884%), threshold 0.6893. Data: features train 41124bf1, held-out 4c3a1914. Parser 3a9ebcec2e195f80 (md5 b1df2412). Commit 7b515d4, run 39502fd664644321a240dd526112e8d6. Gates passed; champion gate: no champion: quality gate only.",
+      "tags": {
+        "dvc_md5_features_heldout": "4c3a19146898d14a9df85f7b0777ab12",
+        "dvc_md5_features_train": "41124bf1f1970934946aaccf678d4ad2",
+        "dvc_md5_parser": "b1df2412a61c5fff716b06618e736283.dir",
+        "feature_columns_sha256": "29388b590eb547a9f6eff62b56073580677e56199ac8fda43a71bbe6a3da7729",
+        "gate_champion": "pass",
+        "gate_champion_path": "none",
+        "gate_lineage": "pass",
+        "gate_quality": "pass",
+        "gate_reproducibility": "pass",
+        "gate_result": "pass",
+        "git_dirty": "false",
+        "git_sha": "7b515d42797c20852e053c034b233ccba693f87d",
+        "heldout_f1": "0.5362273579013116",
+        "heldout_fpr": "0.0008836143418509924",
+        "heldout_precision": "0.9331521739130435",
+        "heldout_recall": "0.376205083260298",
+        "parser_version": "3a9ebcec2e195f80",
+        "previous_champion": "none",
+        "run_id": "39502fd664644321a240dd526112e8d6",
+        "threshold": "0.6893409208003471"
+      }
+    },
+    {
+      "version": "2",
+      "aliases": [],
+      "run_id": "f43bd4e6fd8547ec880439fa9e5cfeae",
+      "source": "models:/m-9b3f060c03934afca74d616793fec34c",
+      "status": "READY",
+      "description": "Held-out F1 0.5362 (precision 0.9332, recall 0.3762, FPR 0.0884%), threshold 0.6893. Data: features train 41124bf1, held-out 4c3a1914. Parser 3a9ebcec2e195f80 (md5 b1df2412). Commit b8beb8e, run f43bd4e6fd8547ec880439fa9e5cfeae. Gates passed; champion gate: candidate held-out F1 0.5362 vs champion v1 0.5362 (needs >= 0.5362; compared on logged metrics: same benchmark: held-out features 4c3a1914, parser 3a9ebcec2e195f80): a tie, which passes.",
+      "tags": {
+        "dvc_md5_features_heldout": "4c3a19146898d14a9df85f7b0777ab12",
+        "dvc_md5_features_train": "41124bf1f1970934946aaccf678d4ad2",
+        "dvc_md5_parser": "b1df2412a61c5fff716b06618e736283.dir",
+        "feature_columns_sha256": "29388b590eb547a9f6eff62b56073580677e56199ac8fda43a71bbe6a3da7729",
+        "gate_champion": "pass",
+        "gate_champion_path": "logged metrics",
+        "gate_lineage": "pass",
+        "gate_quality": "pass",
+        "gate_reproducibility": "pass",
+        "gate_result": "pass",
+        "git_dirty": "false",
+        "git_sha": "b8beb8e6196309d6d791e5392aca44a039754529",
+        "heldout_f1": "0.5362273579013116",
+        "heldout_fpr": "0.0008836143418509924",
+        "heldout_precision": "0.9331521739130435",
+        "heldout_recall": "0.376205083260298",
+        "parser_version": "3a9ebcec2e195f80",
+        "previous_champion": "1",
+        "run_id": "f43bd4e6fd8547ec880439fa9e5cfeae",
+        "threshold": "0.6893409208003471"
+      }
+    }
+  ]
+}

@@ -15,7 +15,7 @@ rollback, and monitoring against SLOs.
 | 1 | HDFS data + DVC; train / held-out / CT-slice split | done ([evidence](docs/results/2026-12-10-stage1-data/)) |
 | 2 | Parser (Drain3) + features, shared by training and serving | done ([evidence](docs/results/2026-12-10-stage2-parser-features/)) |
 | 3 | Training + evaluation + MLflow tracking | done ([evidence](docs/results/2026-12-10-stage3-training/)) |
-| 4 | Gate + registry (aliases) + lineage tags | planned |
+| 4 | Gate + registry (aliases) + lineage tags | done ([evidence](docs/results/2026-12-10-stage4-gates-registry/)) |
 | 5 | Airflow DAG | planned |
 | 6 | FastAPI `/detect`, `/health`, `/metrics` | planned |
 | 7 | Monitoring locally: Prometheus, Grafana, Evidently | planned |
@@ -110,7 +110,15 @@ python scripts/sweep.py --out runs.csv   # 12 tracked runs over a small grid
 Each run records its parameters, metrics, lineage tags (Git commit, DVC hashes
 of the features and the parser, parser version, feature columns, threshold) and
 the model. The model is an MLflow pyfunc that packages its own preprocessing:
-raw log lines in, one score per block out.
+raw log lines in, one score per block out. It contains **no pickle**: the
+wrapper is logged as *models from code* (`log_anomaly/pyfunc_model.py`), and
+the Isolation Forest is a skops file, loaded with an explicit list of trusted
+types.
+
+For one-off runs, `--set` overrides a train param without touching
+`params.yaml` (for example `python -m log_anomaly.training.train --set
+n_estimators=5 --run-name weak --model-out <dir>/model ...`; see the module
+docstring).
 
 **Local MLflow has no authentication.** It listens on 127.0.0.1 only, and its
 artifacts are proxied by the server, so clients never hold storage
@@ -127,6 +135,39 @@ reachable without access controls.
   same held-out blocks, so a challenger and the champion are always compared on
   identical data.
 - Labels are used only to evaluate.
+
+### Model lifecycle so far
+
+```
+train run ──► gates ──► registered vN, alias challenger ──► person: promote.py ──► alias champion
+              └─ any gate fails: no version, exit 1
+```
+
+```bash
+set -a; . ./.env; set +a
+python -m log_anomaly.registry.register --latest-train   # or --run-id <id>
+python scripts/promote.py --version N                    # side by side with the champion, then y/N
+python scripts/promote.py --rollback                     # champion back to previous_champion
+```
+
+The gates (settings in `params.yaml`, under `gate:`):
+
+| Gate | Passes when |
+|---|---|
+| quality | held-out F1 ≥ 0.50 **and** held-out FPR ≤ 1% (to keep alert fatigue down) |
+| champion | no champion yet, or F1 ≥ champion F1 + 0.0 (a tie passes), on the same benchmark: the logged metrics if both runs used the same held-out features and parser, otherwise the champion is re-scored on the current held-out lines with its own model |
+| reproducibility | trained from a committed tree (`git_dirty` false, `git_sha` known) |
+| lineage | commit, DVC hashes of the train and held-out features and of the parser, parser version, feature-columns hash and threshold are all tagged |
+
+The registered model is `log-anomaly-detector`. Each version carries the
+lineage and gate results as tags. Only aliases are used (`challenger`,
+`champion`); registry stages are deprecated. Registering a run twice does
+nothing the second time. Each run gets its gate report as an artifact
+(`gates/gate_report.json`) and `gate_*` tags.
+
+`promote.py` is the local stand-in for promotion. In stage 12, promotion
+becomes "open a PR that pins the version" plus an Argo Rollouts canary, and
+`champion` moves only after a successful rollout.
 
 ## Cleaning up
 

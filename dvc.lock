@@ -51,9 +51,9 @@ stages:
       size: 1024162248
     - path: src/log_anomaly/parsing
       hash: md5
-      md5: 4ff113a626a487340bad4612f9e0099b.dir
-      size: 29186
-      nfiles: 6
+      md5: 488b329319c3e6fc23fcbae9383a4781.dir
+      size: 10652
+      nfiles: 3
     - path: src/log_anomaly/patterns.py
       hash: md5
       md5: 7a470ebea5053e90f6f99d74cf07725e
@@ -74,7 +74,7 @@ stages:
     outs:
     - path: artifacts/parse_metrics.json
       hash: md5
-      md5: 32d90c3f5112a94375c70759a5662a30
+      md5: 34a5a9a1b4103ff2331dd74c66686388
       size: 290
     - path: artifacts/parser
       hash: md5
@@ -111,14 +111,14 @@ stages:
       size: 1024162248
     - path: src/log_anomaly/features
       hash: md5
-      md5: 75cd6aa2342b39df7126f8b43d2d6e88.dir
-      size: 17064
-      nfiles: 4
+      md5: 157a2c1ba6a56f1b289b167b844a5bc1.dir
+      size: 6701
+      nfiles: 2
     - path: src/log_anomaly/parsing
       hash: md5
-      md5: 4ff113a626a487340bad4612f9e0099b.dir
-      size: 29186
-      nfiles: 6
+      md5: 488b329319c3e6fc23fcbae9383a4781.dir
+      size: 10652
+      nfiles: 3
     - path: src/log_anomaly/patterns.py
       hash: md5
       md5: 7a470ebea5053e90f6f99d74cf07725e
@@ -134,7 +134,7 @@ stages:
       size: 971
     - path: data/features/features_timing.json
       hash: md5
-      md5: ac00f8ae801880bed0d8256dda1e1b62
+      md5: 78adc6077fa26dc4518c92fd7ec62f49
       size: 282
     - path: data/features/heldout.parquet
       hash: md5
@@ -166,9 +166,9 @@ stages:
       size: 33042846
     - path: src/log_anomaly
       hash: md5
-      md5: 0605dd95162ff6ab5975f783b5f7d5f9.dir
-      size: 137376
-      nfiles: 28
+      md5: e50fa1eaefac331bf27a01d3ed4e3718.dir
+      size: 75157
+      nfiles: 18
     params:
       params.yaml:
         train:
@@ -181,14 +181,14 @@ stages:
     outs:
     - path: artifacts/model
       hash: md5
-      md5: d017a630549100798b64601ed62e2c6c.dir
-      size: 1271199
-      nfiles: 25
+      md5: 630cc29794dc4a4db7a7ac40e524dee7.dir
+      size: 5188084
+      nfiles: 29
     - path: artifacts/train_metrics.json
       hash: md5
       md5: 73975011b389c7326cd75b8fa04b0fef
       size: 1212
     - path: artifacts/train_timing.json
       hash: md5
-      md5: 2c765474799bf03f0aa96052d153fa0d
+      md5: 99a5868e6b8b8791ab927c8a01c4b5e5
       size: 51

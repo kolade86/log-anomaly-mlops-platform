@@ -1,0 +1,48 @@
+{
+  "run_id": "5c6cf81c2dac4f7699d4c96635f9a773",
+  "result": "fail",
+  "settings": {
+    "min_heldout_f1": 0.5,
+    "max_heldout_fpr": 0.01,
+    "min_champion_improvement": 0.0
+  },
+  "gates": {
+    "quality": {
+      "status": "fail",
+      "reason": "held-out F1 0.0526 is below the minimum 0.5000 (short by 0.4474); held-out FPR 2.3858% is above the maximum 1.0000% (over by 1.3858%)",
+      "details": {
+        "heldout_f1": 0.052605581625092615,
+        "min_heldout_f1": 0.5,
+        "heldout_fpr": 0.023857587229976798,
+        "max_heldout_fpr": 0.01
+      }
+    },
+    "champion": {
+      "status": "fail",
+      "reason": "candidate held-out F1 0.0526 vs champion v1 0.5362 (needs >= 0.5362; compared on logged metrics: same benchmark: held-out features 4c3a1914, parser 3a9ebcec2e195f80): short by 0.4836",
+      "details": {
+        "champion_version": "1",
+        "candidate_f1": 0.052605581625092615,
+        "champion_f1": 0.5362273579013116,
+        "min_improvement": 0.0,
+        "path": "logged metrics",
+        "note": "same benchmark: held-out features 4c3a1914, parser 3a9ebcec2e195f80"
+      }
+    },
+    "reproducibility": {
+      "status": "pass",
+      "reason": "trained from clean commit b8beb8e",
+      "details": {
+        "git_sha": "b8beb8e6196309d6d791e5392aca44a039754529",
+        "git_dirty": "false"
+      }
+    },
+    "lineage": {
+      "status": "pass",
+      "reason": "all 7 lineage tags present",
+      "details": {
+        "missing": []
+      }
+    }
+  }
+}
