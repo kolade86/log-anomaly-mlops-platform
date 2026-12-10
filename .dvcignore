@@ -1,3 +1,9 @@
 # Add patterns of files dvc should ignore, which could improve
 # the performance. Learn more at
 # https://dvc.org/doc/user-guide/dvcignore
+
+# Python bytecode: rewritten whenever Python recompiles (a branch switch, a new
+# interpreter), so hashing it made code dependencies look changed when no
+# source had changed.
+__pycache__/
+*.pyc
