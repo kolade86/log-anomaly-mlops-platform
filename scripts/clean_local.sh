@@ -7,15 +7,17 @@
 #                                      can restore: data/download, data/raw,
 #                                      data/splits, data/features, artifacts
 #                                      (parser, model, metrics), .dvc/cache,
-#                                      .dvc/tmp, local mlruns/mlartifacts, and
+#                                      .dvc/tmp, local mlruns/mlartifacts,
 #                                      Airflow's task logs and any leftover task
-#                                      workspaces (.airflow)
+#                                      workspaces (.airflow), and the replay
+#                                      results (.replay)
 #   scripts/clean_local.sh --all       also delete the Docker volumes (object
 #                                      store; Postgres, which holds both the
 #                                      MLflow and the Airflow databases) and the
 #                                      images pulled or built for this project
-#                                      (including the Airflow image); the data
-#                                      must then be downloaded again
+#                                      (including the Airflow and API images and
+#                                      the Trivy scanner); the data must then be
+#                                      downloaded again
 #
 # Touches only paths inside this repo, and this project's own Docker volumes
 # and images. .venv, .env and .dvc/config.local are listed but always kept.
@@ -31,16 +33,22 @@ case "${1:-}" in
   "") ;;
   --dry-run) MODE=dry-run ;;
   --all) MODE=all ;;
-  -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) echo "unknown option: $1 (use --dry-run or --all)" >&2; exit 2 ;;
 esac
 
 LOCAL_PATHS=(data/download data/raw data/splits data/features artifacts .dvc/cache .dvc/tmp
-  mlruns mlartifacts .airflow/logs .airflow/workspaces)
+  mlruns mlartifacts .airflow/logs .airflow/workspaces .replay)
 KEPT_PATHS=(.venv .env .dvc/config.local)
 VOLUMES=(log-anomaly_objectstore-data log-anomaly_postgres-data)
-# The images in compose.yaml, plus the base images of the MLflow and Airflow builds.
-mapfile -t IMAGES < <(sed -n 's/^ *image: *//p' compose.yaml; sed -n 's/^FROM *//p' docker/*/Dockerfile)
+# The images in compose.yaml, the base images of our builds (a FROM line, or the
+# *_IMAGE build argument it names), and the Trivy image CI scans with.
+mapfile -t IMAGES < <({
+  sed -n 's/^ *image: *//p' compose.yaml
+  sed -n 's/^FROM \([^$ ][^ ]*\).*/\1/p; s/^ARG [A-Z_]*_IMAGE=//p' docker/*/Dockerfile | sort -u
+  sed -n 's/^ *TRIVY_IMAGE: *//p' .github/workflows/ci.yml
+  } | sed 's/@sha256:.*//'  # by tag: docker image ls/rm don't match a tag@digest reference
+)
 
 size_of() { if [ -e "$1" ]; then du -sh "$1" 2>/dev/null | cut -f1; else echo "-"; fi; }
 have_docker() { command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; }
@@ -110,7 +118,7 @@ if [ "$MODE" = all ]; then
       POSTGRES_ADMIN_PASSWORD=unused MLFLOW_DB_USER=unused MLFLOW_DB_PASSWORD=unused \
       AIRFLOW_DB_USER=unused AIRFLOW_DB_PASSWORD=unused AIRFLOW_ADMIN_PASSWORD=unused \
       AIRFLOW_FERNET_KEY=unused AIRFLOW_API_SECRET_KEY=unused AIRFLOW_JWT_SECRET=unused \
-      PIPELINE_REPO_URL=unused \
+      PIPELINE_REPO_URL=unused MODEL_VERSION=1 \
       docker compose down -v
     for i in "${IMAGES[@]}"; do
       docker image rm "$i" >/dev/null 2>&1 && echo "removed image $i" || true

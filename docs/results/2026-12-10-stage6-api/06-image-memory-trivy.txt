@@ -1,0 +1,57 @@
+$ docker image ls log-anomaly/api:0.1.0
+log-anomaly/api:0.1.0  471MB
+
+$ docker history log-anomaly/api:0.1.0   (layers over 1 MB)
+318MB	COPY /opt/venv /opt/venv # buildkit
+33.5MB	RUN /bin/sh -c apt-get update  && apt-get up…
+36.8MB	RUN /bin/sh -c set -eux;   savedAptMark="$(a…
+3.81MB	RUN /bin/sh -c set -eux;  apt-get update;  a…
+78.8MB	# debian.sh --arch 'amd64' out/ 'trixie' '@1…
+
+# what /opt/venv (the serve install) holds, MB
+330M	/opt/venv
+81	scipy
+45	pandas
+34	sklearn
+30	scipy.libs
+30	numpy
+23	numpy.libs
+21	mlflow
+16	cryptography
+9	databricks
+6	pydantic_core
+4	wcwidth
+3	yaml
+
+# the image runs as a non-root user, without pip
+uid=10001(api) gid=999(api) groups=999(api)
+pip: not found
+
+$ docker stats --no-stream   (idle)
+NAME                                  MEM USAGE / LIMIT    CPU %
+log-anomaly-api-1                     201.5MiB / 23.1GiB   0.18%
+log-anomaly-airflow-scheduler-1       223.4MiB / 23.1GiB   2.09%
+log-anomaly-airflow-dag-processor-1   178.4MiB / 23.1GiB   0.87%
+log-anomaly-airflow-apiserver-1       222.3MiB / 23.1GiB   0.15%
+log-anomaly-postgres-1                66.46MiB / 23.1GiB   1.51%
+log-anomaly-mlflow-1                  2.736GiB / 23.1GiB   1.60%
+log-anomaly-objectstore-1             210.6MiB / 23.1GiB   0.72%
+
+# api memory, sampled while 20,000 blocks were replayed (MiB)
+201.6MiB 202.7MiB 202.5MiB 202.5MiB 202.5MiB 202.3MiB 202.3MiB 202.4MiB 202.8MiB 202.6MiB 202.7MiB 202.7MiB
+
+$ trivy image --scanners vuln log-anomaly/api:0.1.0   (aquasec/trivy:0.77.0, pinned by digest; summarised from --format json)
+Trivy 0.77.0, image log-anomaly/api:0.1.0, OS debian 13.8
+by severity: CRITICAL 0, HIGH 47, MEDIUM 55, LOW 68, UNKNOWN 18
+with a fix available: CRITICAL 0, HIGH 0, MEDIUM 0, LOW 0, UNKNOWN 0
+by class: {'os-pkgs': 188} (Python packages: 0)
+HIGH/CRITICAL, status affected: bsdutils, libacl1, libblkid1, liblastlog2-2, libmount1, libncursesw6, libsmartcols1, libsqlite3-0, libsystemd0, libtinfo6, libudev1, libuuid1, login, mount, ncurses-base, ncurses-bin, util-linux
+HIGH/CRITICAL, status fix_deferred: perl-base
+
+$ trivy image --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 1 log-anomaly/api:0.1.0   # the CI gate
+exit 0 (no CRITICAL with a fix)
+
+$ python scripts/check_serve_deps.py   (inside the image: --read-only --tmpfs /tmp)
+docker: Error response from daemon: invalid mount path: 'C' mount path must be absolute
+
+Run 'docker run --help' for more information

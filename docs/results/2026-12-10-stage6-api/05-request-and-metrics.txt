@@ -1,0 +1,34 @@
+# traffic: 500 held-out blocks (hdfs_replay) and the request below (k8s_live), on a freshly started v1
+
+$ curl -s -i -X POST http://127.0.0.1:8000/detect -H "Content-Type: application/json" -d @request.json
+# request.json (the 2-line example):
+{"source": "k8s_live", "groups": [{"id": "kube-system/coredns@2026-12-10T18:00", "lines": [
+  "081109 203518 143 INFO dfs.DataNode$DataXceiver: Receiving block blk_-1608999687919862906 src: /10.250.19.102:54106 dest: /10.250.19.102:50010",
+  "2026-12-10T18:00:01Z coredns [INFO] plugin/reload: Running configuration SHA512 = 1b226df7"]}]}
+HTTP/1.1 200 OK
+x-model-version: 1
+x-request-id: 70a6be8110f34624a6b7e1607c01c373
+{"model_name":"log-anomaly-detector","model_version":"1","request_id":"70a6be8110f34624a6b7e1607c01c373","groups":[{"id":"kube-system/coredns@2026-12-10T18:00","score":0.7318272240160618,"is_anomaly":true,"unknown_lines":1,"n_lines":2}]}
+
+# the prediction log (stdout), the last two lines
+{"ts": "2026-12-10T18:07:30.053+00:00", "event": "prediction", "request_id": "0d250810be40457ba8e6822d9727c2d3", "id": "blk_452361830698786095", "score": 0.5515285796497832, "is_anomaly": false, "unknown_lines": 0, "model_version": "1", "source": "hdfs_replay"}
+{"ts": "2026-12-10T18:07:31.081+00:00", "event": "prediction", "request_id": "70a6be8110f34624a6b7e1607c01c373", "id": "kube-system/coredns@2026-12-10T18:00", "score": 0.7318272240160618, "is_anomaly": true, "unknown_lines": 1, "model_version": "1", "source": "k8s_live"}
+
+$ curl -s http://127.0.0.1:8000/metrics   # excerpt (samples only; the full output has HELP/TYPE lines and histograms)
+log_anomaly_http_requests_total{method="GET",route="/health/ready",status="200"} 5.0
+log_anomaly_http_requests_total{method="POST",route="/detect",status="200"} 11.0
+log_anomaly_predictions_total{model_version="1",outcome="normal",source="hdfs_replay"} 484.0
+log_anomaly_predictions_total{model_version="1",outcome="anomaly",source="hdfs_replay"} 16.0
+log_anomaly_predictions_total{model_version="1",outcome="anomaly",source="k8s_live"} 1.0
+log_anomaly_lines_total{model_version="1",source="hdfs_replay"} 6705.0
+log_anomaly_lines_total{model_version="1",source="k8s_live"} 2.0
+log_anomaly_unknown_lines_total{model_version="1",source="hdfs_replay"} 0.0
+log_anomaly_unknown_lines_total{model_version="1",source="k8s_live"} 1.0
+log_anomaly_score_count{model_version="1",source="hdfs_replay"} 500.0
+log_anomaly_score_count{model_version="1",source="k8s_live"} 1.0
+log_anomaly_model_load_seconds{model_version="1"} 1.015
+log_anomaly_model_info{name="log-anomaly-detector",parser_version="3a9ebcec2e195f80",run_id="39502fd664644321a240dd526112e8d6",version="1"} 1.0
+log_anomaly_ready 1.0
+
+$ curl -s http://127.0.0.1:8000/metrics | grep -c blk_
+0

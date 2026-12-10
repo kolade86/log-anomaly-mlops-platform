@@ -1,4 +1,5 @@
-# Build context for docker/airflow (the repo root): only what the image needs.
+# Build context for docker/airflow and docker/api (the repo root): only what the
+# images need.
 # (docker/mlflow builds from its own folder and ignores this file.)
 *
 !pyproject.toml

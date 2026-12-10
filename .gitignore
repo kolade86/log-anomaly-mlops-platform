@@ -5,6 +5,7 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 *.egg-info/
+build/
 
 # Local data: the download stays ignored; DVC writes data/.gitignore for
 # data/raw and data/splits, so its .dvc pointer files can be tracked.
@@ -40,3 +41,6 @@ kubeconfig*
 
 # Local assistant instructions
 CLAUDE.md
+
+# Replay results (scripts/replay.py)
+/.replay/

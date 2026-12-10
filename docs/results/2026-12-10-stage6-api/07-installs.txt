@@ -1,0 +1,28 @@
+# 1. Development (pip install -e ".[train,serve]" -r requirements-dev.txt, plus requirements-fit.txt)
+$ pytest -q
+159 passed, 1 skipped
+
+# 2. Serving, in a clean virtualenv (Python 3.12 on the host)
+$ python -m venv serve-venv && serve-venv/bin/pip install ".[serve]"   (127 s)
+$ serve-venv/bin/python scripts/check_serve_deps.py   (59 packages installed)
+  drain3             not installed
+  dvc                not installed
+  apache-airflow     not installed
+  mlflow             not installed
+  matplotlib         not installed
+  pyarrow            not installed
+  mlflow-skinny      3.18.1
+  fastapi            0.166.0
+  uvicorn            0.56.0
+  prometheus-client  0.26.0
+  pydantic-settings  2.16.4
+OK: the serve install has none of the excluded packages, and the API imports
+
+# 3. The API image: see 06-image-memory-trivy.txt (the same check, inside the image)
+
+# 4. The Airflow image, rebuilt (its pipeline virtualenv now installs ".[train]")
+$ docker compose exec airflow-scheduler /opt/airflow/pipeline-venv/bin/python -c "import mlflow, dvc, drain3, pyarrow, matplotlib, log_anomaly.training.train, log_anomaly.registry.register"
+OK: mlflow 3.18.1
+dvc 3.67.1
+$ pytest tests/dags   (inside the image, as CI runs it)
+6 passed

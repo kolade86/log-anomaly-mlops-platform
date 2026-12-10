@@ -110,6 +110,39 @@ services:
     restart: unless-stopped
 
   # --- Airflow 3, LocalExecutor: the minimum set of services ---------------
+  api:  # the inference API: serves the one version MODEL_VERSION names
+    build:
+      context: .  # the repo root (see .dockerignore)
+      dockerfile: docker/api/Dockerfile
+      args:
+        GIT_SHA: ${GIT_SHA:-unknown}  # GIT_SHA=$(git rev-parse HEAD) docker compose build api
+    image: log-anomaly/api:0.1.0
+    environment:
+      MODEL_NAME: log-anomaly-detector
+      MODEL_VERSION: ${MODEL_VERSION:?set MODEL_VERSION in .env (a registry version number)}
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+    ports:
+      - "127.0.0.1:8000:8000"
+    read_only: true
+    tmpfs:
+      - /tmp  # HOME and the model download; nothing else is writable
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      mlflow:
+        condition: service_healthy
+    healthcheck:  # compose waits for ready (the image's own HEALTHCHECK only checks live)
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=2)"
+      interval: 5s
+      timeout: 3s
+      retries: 6
+      start_period: 60s
+    restart: unless-stopped
+
   airflow-init:  # one-shot: migrate the metadata DB and create the training pool
     <<: *airflow
     command:
