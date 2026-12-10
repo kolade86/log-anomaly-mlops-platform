@@ -33,20 +33,29 @@ from pathlib import Path, PureWindowsPath
 
 import log_anomaly
 from log_anomaly.api.settings import Settings
+from log_anomaly.packaging import MODEL_CODE_FILES
 from log_anomaly.serving_model import OUTPUT_COLUMNS
 
 log = logging.getLogger("log_anomaly.api")
 
-# the modules that turn raw lines into scores: the model's bundled copies must
-# be byte-identical to the ones this process imports
-SCORING_FILES = (
-    "patterns.py",
-    "pyfunc_model.py",
-    "serving_model.py",
-    "features/counts.py",
-    "parsing/lines.py",
-    "parsing/templates.py",
-)
+
+def scoring_files(package: Path) -> list[str]:
+    """The modules that turn raw lines into scores (MODEL_CODE_FILES, as files), except
+    the package's __init__.py (only its version string). The model's bundled
+    copies must be byte-identical to the ones this process imports."""
+    files = []
+    for entry in MODEL_CODE_FILES:
+        if entry == "__init__.py":
+            continue
+        if (package / entry).is_dir():
+            files += sorted(
+                p.relative_to(package).as_posix() for p in (package / entry).rglob("*.py")
+            )
+        else:
+            files.append(entry)
+    return files
+
+
 # MLflow error codes that retrying can't fix
 PERMANENT_ERRORS = {"RESOURCE_DOES_NOT_EXIST", "INVALID_PARAMETER_VALUE", "PERMISSION_DENIED"}
 
@@ -86,7 +95,8 @@ def check_scoring_code(model_dir: Path) -> None:
     """The model's bundled scoring code must equal the code this process runs."""
     bundled = model_dir / "code" / "log_anomaly"
     installed = Path(log_anomaly.__file__).parent
-    different = [f for f in SCORING_FILES if _sha256(bundled / f) != _sha256(installed / f)]
+    files = sorted(set(scoring_files(installed)) | set(scoring_files(bundled)))
+    different = [f for f in files if _sha256(bundled / f) != _sha256(installed / f)]
     if different:
         raise LoadRefused(
             "the model's scoring code differs from this image's "
@@ -149,7 +159,13 @@ def load_model(settings: Settings, client) -> LoadedModel:
     )
     check_scoring_code(local)
     if normalise_model_code_path(local):  # the path itself isn't logged: it names a user folder
-        log.info("model logged on Windows: its model_code_path is read as its file name")
+        # models trained since packaging.save_model/log_model record a portable
+        # path; this fallback is for older versions (v1 was trained on Windows)
+        log.warning(
+            "%s v%s records a Windows model_code_path (logged before the portable-path "
+            "fix): read as its file name",
+            name, version,
+        )  # fmt: skip
     pyfunc = mlflow.pyfunc.load_model(str(local))
 
     example = Model.load(str(local)).load_input_example(str(local))

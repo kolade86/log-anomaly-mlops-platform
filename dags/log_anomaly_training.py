@@ -16,7 +16,9 @@
 - Retries (2, exponential backoff) only on the tasks whose failures are
   transient (clone, DVC pull/push, MLflow), and only at the Airflow level (one
   retry layer). `register` (the gates) and `summary` are never retried;
-  `register` retries only its own clone and MLflow tagging, in process.
+  `register` retries only its own clone and MLflow tagging, in process. A
+  failure retrying can't fix (pipeline.PermanentError, e.g. DVC can't decide
+  whether a stage must run) fails the task at once.
 
 All the logic is in log_anomaly.orchestration.pipeline (plain Python, tested in
 CI); this file only wires it into Airflow. Settings come from the Airflow
@@ -31,6 +33,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from airflow.sdk import Connection, Param, TriggerRule, Variable, dag, get_current_context, task
+from airflow.sdk.exceptions import AirflowFailException
 
 from log_anomaly.orchestration import pipeline
 
@@ -118,7 +121,12 @@ def log_anomaly_training():
                     "airflow_dag_run_id": get_current_context()["run_id"],
                     "git_ref": resolved["git_ref"],
                 }
-            result = pipeline.run_stage(settings(), resolved["git_sha"], stage, lock, force, tags)
+            try:
+                result = pipeline.run_stage(
+                    settings(), resolved["git_sha"], stage, lock, force, tags
+                )
+            except pipeline.PermanentError as exc:
+                raise AirflowFailException(str(exc)) from exc  # no retry: it can't help
             log.info("stage %s: %s in %s s", stage, result["status"], result["seconds"])
             return result
 
