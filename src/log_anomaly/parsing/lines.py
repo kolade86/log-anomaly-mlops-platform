@@ -3,8 +3,8 @@
     081109 203615 148 INFO dfs.DataNode$PacketResponder: Received block blk_... of size ...
     date   time   pid level component                   content
 
-The block ID uses the same rule as the stage 1 split (imported, not copied),
-so a line is grouped under the same block everywhere.
+The block ID uses the shared rule in log_anomaly.patterns, the same one the
+stage 1 split uses, so a line is grouped under the same block everywhere.
 """
 
 from __future__ import annotations
@@ -12,10 +12,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from log_anomaly.data.split import BLOCK_RE as _BLOCK_RE_BYTES
+from log_anomaly.patterns import BLOCK_RE
 
-# The split's bytes regex, as a str regex: one definition of the block-ID rule.
-BLOCK_RE = re.compile(_BLOCK_RE_BYTES.pattern.decode())
 HEADER_RE = re.compile(r"^(\d{6}) (\d{6}) (\d+) ([A-Z]+) (\S+?): ?(.*)$")
 
 

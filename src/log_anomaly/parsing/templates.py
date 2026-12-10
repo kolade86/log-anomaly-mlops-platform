@@ -16,7 +16,7 @@ match: the frozen Parser loads the plain-JSON artifact and never adds a
        then the lowest ID.
 
 The artifact is plain JSON rather than Drain3's jsonpickle state, so the
-serving side never unpickles anything.
+serving side never unpickles anything, and doesn't need drain3 installed.
 """
 
 from __future__ import annotations
@@ -34,9 +34,9 @@ from importlib.metadata import version
 from pathlib import Path
 
 import yaml
-from drain3.drain import Drain
 
-from log_anomaly.parsing.lines import BLOCK_RE, parse_line
+from log_anomaly.parsing.lines import parse_line
+from log_anomaly.patterns import BLOCK_RE
 
 WILDCARD = "<*>"
 TEMPLATES_FILE = "templates.json"
@@ -138,6 +138,8 @@ class FitResult:
 
 def fit(lines: Iterable[str | bytes], params: dict) -> FitResult:
     """Learn templates from `lines` (the train split only)."""
+    from drain3.drain import Drain  # fitting only: matching and serving never need drain3
+
     masker = Masker(params["masks"])
     drain = Drain(
         sim_th=params["sim_th"], depth=params["depth"], max_children=params["max_children"]

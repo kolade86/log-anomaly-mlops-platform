@@ -1,0 +1,122 @@
+Stage 3 run, 10 Dec 2026 (Windows 11, Git Bash, Docker Desktop 29.10.1,
+Python 3.12.10, DVC 3.67.1, MLflow 3.18.1, scikit-learn 1.10.0). Trimmed output.
+
+== 0. Refactor: block-ID rule moved to log_anomaly/patterns.py
+$ dvc repro                          # split, parse and features re-run (3 min 20 s)
+SAME    split     data/splits/blocks.csv
+SAME    split     data/splits/ct.log
+SAME    split     data/splits/heldout.log
+SAME    split     data/splits/summary.json
+SAME    split     data/splits/train.log
+CHANGED parse     artifacts/parse_metrics.json          (timings only)
+SAME    parse     artifacts/parser
+SAME    features  data/features/ct.parquet
+SAME    features  data/features/features_summary.json
+CHANGED features  data/features/features_timing.json    (timings only)
+SAME    features  data/features/heldout.parquet
+SAME    features  data/features/train.parquet
+10 outputs unchanged, 2 changed
+$ dvc status
+Data and pipelines are up to date.
+
+== 1. Services
+$ docker compose up -d --build --wait
+$ docker compose ps
+mlflow:      Up (healthy) 127.0.0.1:5000->5000/tcp
+objectstore: Up (healthy) 127.0.0.1:8333->8333/tcp
+postgres:    Up (healthy) 5432/tcp            (no host port)
+$ docker compose logs postgres | grep -E "init-mlflow|CREATE"
+running /docker-entrypoint-initdb.d/init-mlflow.sh
+CREATE ROLE
+CREATE DATABASE
+$ scripts/create_bucket.sh
+bucket dvc already exists
+bucket mlflow created
+$ scripts/create_bucket.sh           # repeatable
+bucket dvc already exists
+bucket mlflow already exists
+$ curl http://127.0.0.1:5000/version
+3.18.1
+
+== 2. Train (DVC stage, MLflow up)
+$ set -a; . ./.env; set +a           # MLFLOW_TRACKING_URI=http://127.0.0.1:5000
+$ dvc repro
+Running stage 'train':
+> python -m log_anomaly.training.train
+MLflow run dffdb468e4e2414a97382ca540c02d07 in experiment log-anomaly
+{"threshold": 0.6893409208003471,
+ "validation": {"precision": 0.5078, "recall": 0.5557, "f1": 0.5307, "fpr": 0.0093,
+                "alert_rate": 0.0185, "roc_auc": 0.9415, "average_precision": 0.3363, ...},
+ "heldout":    {"precision": 0.9332, "recall": 0.3762, "f1": 0.5362, "fpr": 0.0009,
+                "alert_rate": 0.0128, "roc_auc": 0.9787, "average_precision": 0.7540, ...}}
+real 0m13.5s                         (fit 0.8 s)
+
+$ python -c "...MlflowClient().get_run('dffdb468...')"
+status: FINISHED | artifact_uri: mlflow-artifacts:/1/dffdb468e4e2414a97382ca540c02d07/artifacts
+params: 10 | metrics: 30
+tags: dvc_md5_features_heldout=4c3a19146898d14a9df85f7b0777ab12
+      dvc_md5_features_train=41124bf1f1970934946aaccf678d4ad2
+      dvc_md5_parser=b1df2412a61c5fff716b06618e736283.dir
+      feature_columns=E1,E2,...,E44,unknown,n_lines
+      feature_columns_sha256=29388b590eb547a9f6eff62b56073580677e56199ac8fda43a71bbe6a3da7729
+      git_sha=31e481e5d0c287a534bad5795fa61e59029e7dbc, git_dirty=true (branch not yet committed)
+      parser_version=3a9ebcec2e195f80, threshold=0.6893409208003471
+artifacts: parser/parser.json, parser/templates.json, train_metrics.json, validation_scores.png
+logged model: m-dcc6e9234176433b955f25c635260ca7 (source run dffdb468...)
+$ weed shell: s3.bucket.list
+  mlflow  size:2527528           (artifacts went through the server to SeaweedFS)
+
+== 3. Sweep
+$ python scripts/sweep.py --out docs/results/2026-12-10-stage3-training/runs.csv
+ 1/12 {'n_estimators': 100, 'max_samples': 256, 'alert_rate': 0.02}  heldout F1 0.5320
+ ...
+12/12 {'n_estimators': 300, 'max_samples': 1024, 'alert_rate': 0.05}  heldout F1 0.6915
+Sweep 20261210-094950: 12 runs, ranked by held-out F1
+     run n_estimators max_samples alert_rate  val_f1  heldout_f1 ...
+sweep-09          300         256       0.05  0.4340      0.7038 ...
+sweep-12          300        1024       0.05  0.4283      0.6915 ...
+sweep-06          100        1024       0.05  0.4283      0.6915 ...
+exported to docs/results/2026-12-10-stage3-training/runs.csv
+real 0m50s
+
+== 4. Fresh process: see fresh-process.txt
+fresh_load.py removes the repo's src/ from sys.path, then:
+    model = mlflow.pyfunc.load_model("runs:/dffdb468e4e2414a97382ca540c02d07/model")
+    model.predict(pd.read_csv("three_blocks.csv"))     # 63 raw lines of 3 held-out blocks
+log_anomaly loaded from: <TEMP>\tmp...\model\code\log_anomaly\__init__.py
+Scores identical (17 significant digits) to artifacts/model and to the direct pipeline.
+
+== 5. Determinism
+$ sha256 artifacts/train_metrics.json; sha256 of all held-out scores
+5ad87745d4fc16182766a4d297366056f6ea659a12fdca7be7a2d92af894fa56
+cbb0681e19dc4d4d222eb0cc8bc88fac63c30941ccc53b3881c9047ac8333bc3 (143765 scores)
+$ dvc repro --force --single-item train
+MLflow run 2bab8d9454824fd98729715108122a72 in experiment log-anomaly
+$ (same hashes)
+5ad87745d4fc16182766a4d297366056f6ea659a12fdca7be7a2d92af894fa56
+cbb0681e19dc4d4d222eb0cc8bc88fac63c30941ccc53b3881c9047ac8333bc3 (143765 scores)
+IDENTICAL: train_metrics.json and all held-out scores
+$ dvc status
+Data and pipelines are up to date.
+$ dvc push
+28 files pushed
+
+== 6. Sizes
+$ scripts/clean_local.sh --dry-run
+    artifacts              1.3M
+    .venv                  871M
+    volume log-anomaly_objectstore-data           396.3MB
+    volume log-anomaly_postgres-data              69.92MB
+    image chrislusf/seaweedfs:4.57                819MB
+    image postgres:18.7-alpine                    316MB
+    image log-anomaly/mlflow:3.18.1               1.01GB
+    image ghcr.io/mlflow/mlflow:v3.18.1           970MB
+$ weed shell: s3.bucket.list
+  dvc     size:391346616
+  mlflow  size:4103240        (14 runs: 2 train, 12 sweep; 2 logged models)
+
+== Fresh install, as CI does it (clean venv)
+$ pip install -e . -r requirements-dev.txt
+$ pip install --no-deps -r requirements-fit.txt
+$ pytest -q
+44 passed

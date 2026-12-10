@@ -1,20 +1,23 @@
 #!/usr/bin/env bash
-# Create the DVC bucket in the local object store. Safe to run again: an
-# existing bucket is left as it is.
+# Create the project's buckets in the local object store: "dvc" (DVC remote)
+# and "mlflow" (MLflow artifacts). Safe to run again: an existing bucket is left
+# as it is.
 #
-#   scripts/create_bucket.sh          creates the bucket "dvc"
-#   scripts/create_bucket.sh <name>   creates another bucket
+#   scripts/create_bucket.sh                creates dvc and mlflow
+#   scripts/create_bucket.sh <name> ...     creates the named buckets
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-BUCKET="${1:-dvc}"
 weed_shell() { echo "$1" | docker compose exec -T objectstore weed shell 2>/dev/null; }
+exists() { weed_shell "s3.bucket.list" | grep -Eq "^[[:space:]]*$1([[:space:]]|$)"; }
 
-if weed_shell "s3.bucket.list" | grep -Eq "^[[:space:]]*${BUCKET}([[:space:]]|$)"; then
-  echo "bucket ${BUCKET} already exists"
-else
-  weed_shell "s3.bucket.create -name ${BUCKET}"
-  weed_shell "s3.bucket.list" | grep -Eq "^[[:space:]]*${BUCKET}([[:space:]]|$)" \
-    || { echo "bucket ${BUCKET} was not created" >&2; exit 1; }
-  echo "bucket ${BUCKET} created"
-fi
+[ "$#" -gt 0 ] || set -- dvc mlflow
+for BUCKET in "$@"; do
+  if exists "$BUCKET"; then
+    echo "bucket ${BUCKET} already exists"
+  else
+    weed_shell "s3.bucket.create -name ${BUCKET}" >/dev/null
+    exists "$BUCKET" || { echo "bucket ${BUCKET} was not created" >&2; exit 1; }
+    echo "bucket ${BUCKET} created"
+  fi
+done

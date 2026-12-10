@@ -14,7 +14,7 @@ rollback, and monitoring against SLOs.
 | 0 | Sandbox capability check; repo, Python env, pre-commit, CI skeleton | done ([evidence](docs/results/2026-12-07-sandbox-probe/)) |
 | 1 | HDFS data + DVC; train / held-out / CT-slice split | done ([evidence](docs/results/2026-12-10-stage1-data/)) |
 | 2 | Parser (Drain3) + features, shared by training and serving | done ([evidence](docs/results/2026-12-10-stage2-parser-features/)) |
-| 3 | Training + evaluation + MLflow tracking | planned |
+| 3 | Training + evaluation + MLflow tracking | done ([evidence](docs/results/2026-12-10-stage3-training/)) |
 | 4 | Gate + registry (aliases) + lineage tags | planned |
 | 5 | Airflow DAG | planned |
 | 6 | FastAPI `/detect`, `/health`, `/metrics` | planned |
@@ -40,13 +40,14 @@ Prometheus · Grafana · Alertmanager · Evidently
 Needs Docker Desktop and Python 3.12. From the repo root (Git Bash on Windows):
 
 ```bash
-cp .env.example .env               # then set both keys to random values:
+cp .env.example .env               # then replace each change-me with a random value:
                                    # python -c "import secrets; print(secrets.token_hex(20))"
-docker compose up -d --wait        # SeaweedFS, S3 API on 127.0.0.1:8333 only
-scripts/create_bucket.sh           # creates the "dvc" bucket; safe to repeat
+docker compose up -d --wait        # SeaweedFS (127.0.0.1:8333), Postgres, MLflow (127.0.0.1:5000)
+scripts/create_bucket.sh           # creates the "dvc" and "mlflow" buckets; safe to repeat
 
 python -m venv .venv && source .venv/Scripts/activate   # bin/activate on Linux/macOS
 pip install -e . -r requirements-dev.txt
+pip install --no-deps -r requirements-fit.txt   # Drain3, for fitting the parser (see the file)
 
 set -a; . ./.env; set +a           # DVC's credentials go in .dvc/config.local (gitignored)
 dvc remote modify --local objectstore access_key_id "$OBJECTSTORE_ACCESS_KEY"
@@ -76,7 +77,7 @@ CT (published later as a new data version). See `params.yaml` and
 ### Pipeline so far
 
 ```
-data/raw.dvc ──► split ──► parse ──► features
+data/raw.dvc ──► split ──► parse ──► features ──► train
                    └──────────────────►┘
 ```
 
@@ -88,16 +89,52 @@ data/raw.dvc ──► split ──► parse ──► features
   `n_lines` (`data/features/*.parquet`). Training and the API use the same
   function.
 
+- **train:** an Isolation Forest on the template counts, evaluated and logged
+  to MLflow (`artifacts/model/`, `artifacts/train_metrics.json`).
+
 `dvc repro` reruns only the stages whose code, parameters or inputs changed;
 `dvc dag` draws the graph.
+
+### Training and MLflow
+
+The MLflow UI is at **http://127.0.0.1:5000**. With `MLFLOW_TRACKING_URI` set
+(it is in `.env`), every `train` run is logged to the `log-anomaly` experiment;
+without it, training still writes its local outputs and skips MLflow.
+
+```bash
+set -a; . ./.env; set +a           # exports MLFLOW_TRACKING_URI=http://127.0.0.1:5000
+dvc repro                          # runs only what changed; `train` logs one MLflow run
+python scripts/sweep.py --out runs.csv   # 12 tracked runs over a small grid
+```
+
+Each run records its parameters, metrics, lineage tags (Git commit, DVC hashes
+of the features and the parser, parser version, feature columns, threshold) and
+the model. The model is an MLflow pyfunc that packages its own preprocessing:
+raw log lines in, one score per block out.
+
+**Local MLflow has no authentication.** It listens on 127.0.0.1 only, and its
+artifacts are proxied by the server, so clients never hold storage
+credentials. The EKS deployment (stage 9 onward) is different: it won't be
+reachable without access controls.
+
+**Evaluation design.**
+
+- The model is fitted on the first 90% of train blocks by time, **without labels**.
+- The **threshold** is the score quantile on the last 10% of train blocks
+  (validation) that flags the target alert rate (`train.alert_rate`). It uses
+  no labels either.
+- **Held-out is the fixed benchmark.** Every model version is scored on the
+  same held-out blocks, so a challenger and the champion are always compared on
+  identical data.
+- Labels are used only to evaluate.
 
 ## Cleaning up
 
 ```bash
 scripts/clean_local.sh --dry-run   # list what the project stores, with sizes
 scripts/clean_local.sh             # delete what dvc pull or the download can restore
-scripts/clean_local.sh --all       # also delete the object store and its image:
-                                   # the data must then be downloaded again
+scripts/clean_local.sh --all       # also delete the Docker volumes (DVC data, MLflow
+                                   # runs) and images: the data must then be downloaded again
 ```
 
 ## Docs

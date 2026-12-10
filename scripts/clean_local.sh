@@ -5,14 +5,17 @@
 #   scripts/clean_local.sh --dry-run   only list
 #   scripts/clean_local.sh             delete what `dvc pull` or the download
 #                                      can restore: data/download, data/raw,
-#                                      data/splits, data/features, artifacts,
-#                                      .dvc/cache, .dvc/tmp
-#   scripts/clean_local.sh --all       also delete the object store (its Docker
-#                                      volume) and the SeaweedFS image; the data
-#                                      must then be downloaded again
+#                                      data/splits, data/features, artifacts
+#                                      (parser, model, metrics), .dvc/cache,
+#                                      .dvc/tmp, and local mlruns/mlartifacts
+#   scripts/clean_local.sh --all       also delete the Docker volumes (object
+#                                      store, Postgres: all DVC data and MLflow
+#                                      runs) and the images pulled or built for
+#                                      this project; the data must then be
+#                                      downloaded again
 #
-# Touches only paths inside this repo, and this project's own Docker volume
-# and image. .venv, .env and .dvc/config.local are listed but always kept.
+# Touches only paths inside this repo, and this project's own Docker volumes
+# and images. .venv, .env and .dvc/config.local are listed but always kept.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -25,14 +28,16 @@ case "${1:-}" in
   "") ;;
   --dry-run) MODE=dry-run ;;
   --all) MODE=all ;;
-  -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) echo "unknown option: $1 (use --dry-run or --all)" >&2; exit 2 ;;
 esac
 
-LOCAL_PATHS=(data/download data/raw data/splits data/features artifacts .dvc/cache .dvc/tmp)
+LOCAL_PATHS=(data/download data/raw data/splits data/features artifacts .dvc/cache .dvc/tmp
+  mlruns mlartifacts)
 KEPT_PATHS=(.venv .env .dvc/config.local)
-VOLUME=log-anomaly_objectstore-data
-IMAGE=$(sed -n 's/^ *image: *//p' compose.yaml | head -1)
+VOLUMES=(log-anomaly_objectstore-data log-anomaly_postgres-data)
+# The images in compose.yaml, plus the base image of the MLflow build.
+mapfile -t IMAGES < <(sed -n 's/^ *image: *//p' compose.yaml; sed -n 's/^FROM *//p' docker/*/Dockerfile)
 
 size_of() { if [ -e "$1" ]; then du -sh "$1" 2>/dev/null | cut -f1; else echo "-"; fi; }
 have_docker() { command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; }
@@ -47,9 +52,15 @@ for p in "${KEPT_PATHS[@]}"; do printf '    %-22s %s\n' "$p" "$(size_of "$p")"; 
 echo
 echo "  Docker (removed only with --all):"
 if have_docker; then
-  vol=$(docker system df -v 2>/dev/null | awk -v v="$VOLUME" '$1 == v {print $NF}')
-  img=$(docker image ls "$IMAGE" --format '{{.Size}}' 2>/dev/null | head -1)
-  printf '    %-22s %s\n' "volume $VOLUME" "${vol:--}" "image $IMAGE" "${img:--}"
+  df=$(docker system df -v 2>/dev/null)
+  for v in "${VOLUMES[@]}"; do
+    size=$(awk -v v="$v" '$1 == v {print $NF}' <<<"$df")
+    printf '    %-45s %s\n' "volume $v" "${size:--}"
+  done
+  for i in "${IMAGES[@]}"; do
+    size=$(docker image ls "$i" --format '{{.Size}}' 2>/dev/null | head -1)
+    printf '    %-45s %s\n' "image $i" "${size:--}"
+  done
 else
   echo "    (Docker is not running; sizes unknown)"
 fi
@@ -58,9 +69,10 @@ echo
 if [ "$MODE" = dry-run ]; then echo "Dry run: nothing deleted."; exit 0; fi
 
 if [ "$MODE" = all ]; then
-  echo "WARNING: --all also deletes the object store and its image. Everything"
-  echo "pushed with dvc push is lost, and the data must be downloaded again."
-  echo "Delete the paths above, the volume $VOLUME and the image $IMAGE? [y/N]"
+  echo "WARNING: --all also deletes the Docker volumes and images above. Everything"
+  echo "pushed with dvc push and every MLflow run is lost, and the data must be"
+  echo "downloaded again."
+  echo "Delete the paths, volumes and images above? [y/N]"
 else
   echo "Delete the restorable paths above? [y/N]"
 fi
@@ -79,10 +91,14 @@ done
 if [ "$MODE" = all ]; then
   if have_docker; then
     # Compose needs the variables to parse the file, even to stop it.
-    OBJECTSTORE_ACCESS_KEY=unused OBJECTSTORE_SECRET_KEY=unused docker compose down -v
-    docker image rm "$IMAGE" 2>/dev/null && echo "removed image $IMAGE" || true
+    OBJECTSTORE_ACCESS_KEY=unused OBJECTSTORE_SECRET_KEY=unused \
+      POSTGRES_ADMIN_PASSWORD=unused MLFLOW_DB_USER=unused MLFLOW_DB_PASSWORD=unused \
+      docker compose down -v
+    for i in "${IMAGES[@]}"; do
+      docker image rm "$i" >/dev/null 2>&1 && echo "removed image $i" || true
+    done
   else
-    echo "Docker is not running: the volume and image were not removed." >&2
+    echo "Docker is not running: the volumes and images were not removed." >&2
     exit 1
   fi
 fi

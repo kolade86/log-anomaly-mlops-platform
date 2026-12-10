@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from log_anomaly import patterns
 from log_anomaly.data import split
 from log_anomaly.parsing.lines import BLOCK_RE, parse_line, strip_eol
 from log_anomaly.parsing.templates import Masker, Parser, fit, load_params, write_artifact
@@ -34,7 +35,8 @@ def test_malformed_line_returns_none(line):
 
 
 def test_block_rule_is_shared_with_the_split():
-    assert BLOCK_RE.pattern == split.BLOCK_RE.pattern.decode()
+    assert BLOCK_RE is patterns.BLOCK_RE
+    assert split.BLOCK_RE is patterns.BLOCK_RE_BYTES
     assert parse_line("081109 204106 29 INFO x: delete  blk_7 blk_-8").block_id == "blk_7"
 
 

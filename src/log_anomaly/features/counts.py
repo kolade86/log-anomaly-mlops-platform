@@ -39,18 +39,24 @@ def feature_columns(parser: Parser) -> list[str]:
 
 
 def featurize(
-    lines: Iterable[str | bytes], parser: Parser, stats: Counter | None = None
+    lines: Iterable[str | bytes],
+    parser: Parser,
+    stats: Counter | None = None,
+    block_ids: Iterable[str | None] | None = None,
 ) -> pd.DataFrame:
     """One row per block, in the order blocks first appear in `lines`.
 
-    Lines without a block ID are skipped. If `stats` is given, it receives the
-    counts of lines, unknown lines, malformed lines and lines without a block.
+    Each line's block is the first block ID in it, unless `block_ids` gives one
+    per line (the API's optional `block_id` column; None or "" means extract
+    it). Lines without a block ID are skipped. If `stats` is given, it receives
+    the counts of lines, unknown lines, malformed lines and lines without a block.
     """
     columns = feature_columns(parser)
     col = {tid: i for i, tid in enumerate(parser.ids)}
     unknown, n_lines = len(parser.ids), len(parser.ids) + 1
     rows: dict[str, list[int]] = {}
     s = stats if stats is not None else Counter()
+    given = iter(block_ids) if block_ids is not None else None
     for line in lines:
         s["lines"] += 1
         parsed = parse_line(line)
@@ -61,6 +67,8 @@ def featurize(
             blk = parsed.block_id
             tid = parser.match(parsed.content)
             index = unknown if tid is None else col[tid]
+        if given is not None:
+            blk = next(given) or blk
         if blk is None:
             s["lines_without_block"] += 1
             continue
