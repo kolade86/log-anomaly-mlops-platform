@@ -1,0 +1,9 @@
+--- snapshot 1 (16:58:07 UTC)
+  s3-first-no-force: running
+  s3-second-force: queued
+--- snapshot 2 (16:58:20 UTC)
+  s3-first-no-force: running
+  s3-second-force: running
+--- snapshot 3 (16:58:33 UTC)
+  s3-first-no-force: success
+  s3-second-force: success

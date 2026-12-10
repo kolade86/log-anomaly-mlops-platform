@@ -197,8 +197,10 @@ resolve_ref → check_already_done → split → parse → features → train �
   the `training` pool). Clone, DVC and MLflow steps retry twice with backoff;
   the gates never retry.
 - **Idempotent.** The key is the commit + the raw-data and params hashes +
-  `force_train`. If MLflow already has a registered or rejected run for the
-  key, the run stops after `check_already_done` ("already processed").
+  `force_train`. The training run carries the key from the moment it is
+  created. If MLflow already has a registered or rejected run for the key,
+  the run stops after `check_already_done` ("already processed"). If train is
+  retried, the run an earlier try logged is marked FAILED and `superseded`.
 
 The Airflow UI is at **http://127.0.0.1:8080** (user `admin`, password
 `AIRFLOW_ADMIN_PASSWORD` from `.env`). Trigger from the UI (**Trigger** with

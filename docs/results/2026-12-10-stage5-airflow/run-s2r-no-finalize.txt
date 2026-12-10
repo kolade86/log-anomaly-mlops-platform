@@ -1,0 +1,20 @@
+DAG run s2r-no-finalize: success  conf={"git_ref": "feat/stage5-airflow", "force_train": true}
+  queued 2026-12-10T17:30:03.311116Z  start 2026-12-10T17:30:04.276171Z  end 2026-12-10T17:30:13.453226Z  duration 9.2 s
+  note: commit 39bc16a (feat/stage5-airflow), data 0b061023, key 301f60b52bb9db0d: already processed: registered (run a6b3d7fe)
+  task                 state      try  seconds
+  resolve_ref          success      1      2.4
+  check_already_done   success      1      1.9
+  split                skipped      0      0.0
+  parse                skipped      0      0.0
+  features             skipped      0      0.0
+  train                skipped      0      0.0
+  register             skipped      0      0.0
+  summary              success      1      0.3
+  --- resolve_ref attempt=1
+    17:30:06 workspace resolve-mr0pt8mc deleted
+    17:30:06 git_ref feat/stage5-airflow -> commit 39bc16a61b90bc9376445113e8f144863fc014a5, key 301f60b52bb9db0d
+  --- check_already_done attempt=1
+    17:30:09 already processed: registered (run a6b3d7fe09234dc6b852cd549577d674)
+  --- summary attempt=1
+    17:30:12 SUMMARY: commit 39bc16a (feat/stage5-airflow), data 0b061023, key 301f60b52bb9db0d: already processed: registered (run a6b3d7fe)
+    17:30:12 Done. Returned value was: commit 39bc16a (feat/stage5-airflow), data 0b061023, key 301f60b52bb9db0d: already processed: registered (run a6b3d7fe)

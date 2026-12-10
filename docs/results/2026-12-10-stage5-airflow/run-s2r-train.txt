@@ -1,0 +1,43 @@
+DAG run s2r-train: success  conf={"git_ref": "feat/stage5-airflow", "force_train": true}
+  queued 2026-12-10T17:28:07.163547Z  start 2026-12-10T17:28:07.409256Z  end 2026-12-10T17:29:05.379182Z  duration 58.0 s
+  note: commit 39bc16a (feat/stage5-airflow), data 0b061023, key 301f60b52bb9db0d: ran train; skipped split, parse, features: registered v6 (challenger)
+  task                 state      try  seconds
+  resolve_ref          success      1      6.3
+  check_already_done   success      1      1.8
+  split                success      1      3.2
+  parse                success      1      3.2
+  features             success      1      3.2
+  train                success      1     26.2
+  register             success      1      8.6
+  summary              success      1      0.3
+  --- resolve_ref attempt=1
+    17:28:13 workspace resolve-_ce33z2k deleted
+    17:28:13 git_ref feat/stage5-airflow -> commit 39bc16a61b90bc9376445113e8f144863fc014a5, key 301f60b52bb9db0d
+  --- check_already_done attempt=1
+    17:28:16 key 301f60b52bb9db0d not processed yet
+  --- split attempt=1
+    17:28:19 stage split: up to date, skipped (nothing downloaded)
+    17:28:19 workspace split-su93hu0h deleted
+    17:28:19 stage split: skipped in 2.9 s
+  --- parse attempt=1
+    17:28:23 stage parse: up to date, skipped (nothing downloaded)
+    17:28:23 workspace parse-dp4fi7nd deleted
+    17:28:23 stage parse: skipped in 3.0 s
+  --- features attempt=1
+    17:28:27 stage features: up to date, skipped (nothing downloaded)
+    17:28:27 workspace features-7_piyyem deleted
+    17:28:27 stage features: skipped in 3.0 s
+  --- train attempt=1
+    17:28:36 6 files fetched and 5 files added
+    17:28:54 7 files pushed
+    17:28:54 stage train: ran and pushed its outputs
+    17:28:54 workspace train-9i0zzy2q deleted
+    17:28:54 stage train: ran in 25.9 s
+  --- register attempt=1
+    17:29:01 registered log-anomaly-detector v6, alias challenger (champion: v1)
+    17:29:03 workspace register-bad_hit3 deleted
+    17:29:03 outcome: registered v6 (challenger)
+    17:29:03 Done. Returned value was: {'outcome': 'registered', 'message': 'registered v6 (challenger)', 'run_id': 'a6b3d7fe09234dc6b852cd549577d674', 'version': '6'}
+  --- summary attempt=1
+    17:29:04 SUMMARY: commit 39bc16a (feat/stage5-airflow), data 0b061023, key 301f60b52bb9db0d: ran train; skipped split, parse, features: registered v6 (challenger)
+    17:29:04 Done. Returned value was: commit 39bc16a (feat/stage5-airflow), data 0b061023, key 301f60b52bb9db0d: ran train; skipped split, parse, features: registered v6 (challenger)

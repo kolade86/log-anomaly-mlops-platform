@@ -1,0 +1,12 @@
+# Before s2r-no-finalize: the run s2r-train registered (v6), via MlflowClient at http://127.0.0.1:5000
+run a6b3d7fe09234dc6b852cd549577d674  status FINISHED
+  pipeline_key = 301f60b52bb9db0d
+  airflow_dag_run_id = s2r-train
+  git_ref = feat/stage5-airflow
+  pipeline_outcome = registered
+  git_sha = 39bc16a61b90bc9376445113e8f144863fc014a5
+$ MlflowClient().delete_tag(run, 'pipeline_outcome')   # as if finalize had failed
+  pipeline_outcome now: None
+$ set_tag(run, "pipeline_outcome", "registered")
+  pipeline_outcome = registered
+# (restored after s2r-no-finalize, so the registry stays consistent)

@@ -1,0 +1,20 @@
+DAG run s3-second-force: success  conf={"git_ref": "feat/stage5-airflow", "force_train": true}
+  queued 2026-12-10T16:58:06.260748Z  start 2026-12-10T16:58:27.044599Z  end 2026-12-10T16:58:36.867645Z  duration 9.8 s
+  note: commit 343da6f (feat/stage5-airflow), data 0b061023, key a5bffbf623a9c754: already processed: registered (run dc5fd214)
+  task                 state      try  seconds
+  resolve_ref          success      1      2.4
+  check_already_done   success      1      1.9
+  split                skipped      0      0.0
+  parse                skipped      0      0.0
+  features             skipped      0      0.0
+  train                skipped      0      0.0
+  register             skipped      0      0.0
+  summary              success      1      0.3
+  --- resolve_ref attempt=1
+    16:58:29 workspace resolve-j5ihlnzg deleted
+    16:58:29 git_ref feat/stage5-airflow -> commit 343da6fc1cf9ee1389b9ae235000eecd81d4495b, key a5bffbf623a9c754
+  --- check_already_done attempt=1
+    16:58:31 already processed: registered (run dc5fd21468b84e2c9dd4a26ade162984)
+  --- summary attempt=1
+    16:58:36 SUMMARY: commit 343da6f (feat/stage5-airflow), data 0b061023, key a5bffbf623a9c754: already processed: registered (run dc5fd214)
+    16:58:36 Done. Returned value was: commit 343da6f (feat/stage5-airflow), data 0b061023, key a5bffbf623a9c754: already processed: registered (run dc5fd214)

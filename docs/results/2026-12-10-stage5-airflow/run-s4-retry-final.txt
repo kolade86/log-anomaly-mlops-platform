@@ -1,0 +1,49 @@
+DAG run s4-retry-final: success  conf={"git_ref": "feat/stage5-airflow", "force_train": true}
+  queued 2026-12-10T17:08:52.797358Z  start 2026-12-10T17:08:53.774724Z  end 2026-12-10T17:12:16.286160Z  duration 202.5 s
+  note: commit e532659 (feat/stage5-airflow), data 0b061023, key a03532cd88754b42: ran train; skipped split, parse, features: registered v5 (challenger)
+  task                 state      try  seconds
+  resolve_ref          success      1      6.3
+  check_already_done   success      1      2.0
+  split                success      1      3.0
+  parse                success      1      2.9
+  features             success      1      3.4
+  train                success      2     26.4
+  register             success      1      6.8
+  summary              success      1      0.3
+  --- resolve_ref attempt=1
+    17:09:00 workspace resolve-swst6quu deleted
+    17:09:00 git_ref feat/stage5-airflow -> commit e532659116c9007bd3534de51b436ae4c0a5b7ff, key a03532cd88754b42
+  --- check_already_done attempt=1
+    17:09:03 key a03532cd88754b42 not processed yet
+  --- split attempt=1
+    17:09:06 stage split: up to date, skipped (nothing downloaded)
+    17:09:07 workspace split-w9e55jw6 deleted
+    17:09:07 stage split: skipped in 2.8 s
+  --- parse attempt=1
+    17:09:10 stage parse: up to date, skipped (nothing downloaded)
+    17:09:11 workspace parse-g172wfv7 deleted
+    17:09:11 stage parse: skipped in 2.7 s
+  --- features attempt=1
+    17:09:14 stage features: up to date, skipped (nothing downloaded)
+    17:09:14 workspace features-_ttru2oc deleted
+    17:09:14 stage features: skipped in 3.1 s
+  --- train attempt=1
+    17:11:20 $ /opt/airflow/pipeline-venv/bin/dvc pull data/features/train.parquet data/features/heldout.parquet data/splits/blocks.csv artifacts/parser  (122.1 s, exit 1)
+    17:11:20 ERROR: failed to connect to s3 (dvc/files/md5) - Could not connect to the endpoint URL: "http://objectstore:8333/dvc/files/md5"
+    17:11:20 ERROR: failed to pull data from the cloud - 4 files failed to download
+    17:11:20 workspace train-wiwfnsz7 deleted
+    17:11:20 Task failed with exception
+  --- train attempt=2
+    17:11:48 6 files fetched and 5 files added
+    17:12:06 4 files pushed
+    17:12:06 stage train: ran and pushed its outputs
+    17:12:07 workspace train-d3y8lb7g deleted
+    17:12:07 stage train: ran in 26.2 s
+  --- register attempt=1
+    17:12:12 registered log-anomaly-detector v5, alias challenger (champion: v1)
+    17:12:14 workspace register-slmgul00 deleted
+    17:12:14 outcome: registered v5 (challenger)
+    17:12:14 Done. Returned value was: {'outcome': 'registered', 'message': 'registered v5 (challenger)', 'run_id': '4881a3c4e70d406d8544bdc4fe5b9170', 'version': '5'}
+  --- summary attempt=1
+    17:12:15 SUMMARY: commit e532659 (feat/stage5-airflow), data 0b061023, key a03532cd88754b42: ran train; skipped split, parse, features: registered v5 (challenger)
+    17:12:15 Done. Returned value was: commit e532659 (feat/stage5-airflow), data 0b061023, key a03532cd88754b42: ran train; skipped split, parse, features: registered v5 (challenger)
