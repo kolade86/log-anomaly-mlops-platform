@@ -9,7 +9,7 @@ description = "Log anomaly detection (HDFS, Drain3, Isolation Forest) on an open
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = ["pyyaml>=6.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -1,0 +1,15 @@
+stages:
+  split:
+    cmd: python -m log_anomaly.data.split
+    deps:
+      - data/raw
+      - src/log_anomaly/data/split.py
+    params:
+      - split
+    outs:
+      - data/splits/train.log
+      - data/splits/heldout.log
+      - data/splits/ct.log
+      - data/splits/blocks.csv
+    metrics:
+      - data/splits/summary.json

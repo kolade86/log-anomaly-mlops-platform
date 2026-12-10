@@ -11,8 +11,8 @@ rollback, and monitoring against SLOs.
 
 | # | Stage | Status |
 |---|---|---|
-| 0 | Sandbox capability check; repo, Python env, pre-commit, CI skeleton | in progress |
-| 1 | HDFS data + DVC; train / held-out / CT-slice split | planned |
+| 0 | Sandbox capability check; repo, Python env, pre-commit, CI skeleton | done ([evidence](docs/results/2026-12-07-sandbox-probe/)) |
+| 1 | HDFS data + DVC; train / held-out / CT-slice split | done ([evidence](docs/results/2026-12-10-stage1-data/)) |
 | 2 | Parser (Drain3) + features, shared by training and serving | planned |
 | 3 | Training + evaluation + MLflow tracking | planned |
 | 4 | Gate + registry (aliases) + lineage tags | planned |
@@ -31,11 +31,65 @@ rollback, and monitoring against SLOs.
 
 ## Planned stack
 
-Terraform · EKS · RDS PostgreSQL · S3 · ECR · DVC · Drain3 · Airflow · MLflow ·
+Terraform · EKS · RDS PostgreSQL · S3 · ECR · DVC · SeaweedFS (local S3) · Drain3 · Airflow · MLflow ·
 FastAPI · GitHub Actions · Argo CD · Argo Rollouts · External Secrets Operator ·
 Prometheus · Grafana · Alertmanager · Evidently
+
+## Run it locally
+
+Needs Docker Desktop and Python 3.12. From the repo root (Git Bash on Windows):
+
+```bash
+cp .env.example .env               # then set both keys to random values:
+                                   # python -c "import secrets; print(secrets.token_hex(20))"
+docker compose up -d --wait        # SeaweedFS, S3 API on 127.0.0.1:8333 only
+scripts/create_bucket.sh           # creates the "dvc" bucket; safe to repeat
+
+python -m venv .venv && source .venv/Scripts/activate   # bin/activate on Linux/macOS
+pip install -e . -r requirements-dev.txt
+
+set -a; . ./.env; set +a           # DVC's credentials go in .dvc/config.local (gitignored)
+dvc remote modify --local objectstore access_key_id "$OBJECTSTORE_ACCESS_KEY"
+dvc remote modify --local objectstore secret_access_key "$OBJECTSTORE_SECRET_KEY"
+
+# Optional: hardlink the data to DVC's cache instead of keeping a second copy
+# (saves about 3 GB). DVC then makes the data files read-only.
+dvc config --local cache.type hardlink,copy
+```
+
+Then either pull the versioned data from the object store, or, on a fresh store,
+download it from Zenodo and rebuild the split:
+
+```bash
+dvc pull                                  # data/raw and data/splits, byte-identical
+
+python -m log_anomaly.data.download       # or: download, verify against config/dataset-manifest.json
+dvc add data/raw && dvc repro            #     re-track the raw data, rebuild the split,
+dvc push                                  #     and store both in the object store
+```
+
+The split is by time, by block: blocks are ordered by when they first appear
+and cut 60 / 25 / 15 into train, held-out (replayed through the API later) and
+CT (published later as a new data version). See `params.yaml` and
+`data/splits/summary.json`.
+
+## Cleaning up
+
+```bash
+scripts/clean_local.sh --dry-run   # list what the project stores, with sizes
+scripts/clean_local.sh             # delete what dvc pull or the download can restore
+scripts/clean_local.sh --all       # also delete the object store and its image:
+                                   # the data must then be downloaded again
+```
 
 ## Docs
 
 - [Design](docs/design.md)
 - [Results and evidence](docs/results/)
+
+## Dataset credit
+
+HDFS_v1 from [Loghub](https://github.com/logpai/loghub): Jieming Zhu, Shilin He,
+Pinjia He, Jinyang Liu, Michael R. Lyu, *Loghub: A Large Collection of System
+Log Datasets for AI-driven Log Analytics*, ISSRE 2023. Downloaded from
+[Zenodo record 8196385](https://zenodo.org/records/8196385) (CC BY 4.0).

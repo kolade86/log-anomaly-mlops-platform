@@ -125,13 +125,15 @@ New DVC data version (or schedule)
 
 | Stage | Where | Why |
 |---|---|---|
-| Core pipeline | **laptop, Docker Compose** (Postgres, MinIO, MLflow, Airflow) | fast iteration, no clock |
+| Core pipeline | **laptop, Docker Compose** (Postgres, SeaweedFS, MLflow, Airflow) | fast iteration, no clock |
 | Platform rehearsal | **laptop, kind or k3d** | get Helm, Argo CD and the manifests right before the sandbox |
 | Production-style | **Cloud sandbox: EKS, RDS, S3, ECR** | the real platform |
 
+*The local S3-compatible store is SeaweedFS, not MinIO: MinIO stopped publishing community images in October 2025 and was archived in April 2026.*
+
 **The sandbox wipe (decided):** every session is **rebuild, not restore**.
 - Terraform brings up the AWS layer, and Argo CD brings up the platform.
-- The Airflow DAG retrains from the DVC data (kept safe on the laptop's MinIO, and pushed to S3 at bring-up).
+- The Airflow DAG retrains from the DVC data (kept safe on the laptop's SeaweedFS, and pushed to S3 at bring-up).
 - The gate registers the model, and you promote it.
 - That proves the pipeline at bring-up, but **CT is demonstrated separately:** a held-back slice of HDFS is published later as a new DVC version, and the DAG retrains by itself (like Project 1's `release_month.py`).
 - Goal: **one documented start-up sequence**, timed, as in Project 1.
@@ -161,7 +163,7 @@ Proven live: EKS + managed node group + Pod Identity add-on + RDS (backups, pass
 | # | Stage | Done when |
 |---|---|---|
 | 0 | **Sandbox capability check** ✓ done 7 Dec 2026 (see the constraints in section 6); repo, Python env, pre-commit, CI skeleton | findings recorded in `docs/results/`; the first PR passes CI |
-| 1 | HDFS data + DVC (MinIO remote); train / held-out / CT-slice split | `dvc pull` on a clean clone gives identical data |
+| 1 | HDFS data + DVC (SeaweedFS remote); train / held-out / CT-slice split | `dvc pull` on a clean clone gives identical data |
 | 2 | Parser (Drain3) + features, as a package shared by training and serving | unit tests pass; the same code is used in both |
 | 3 | Training + evaluation + MLflow tracking | tracked runs with precision / recall / F1 / FPR |
 | 4 | Gate + registry (aliases) + lineage tags | a weak model is rejected; a good one is a challenger with full lineage |
@@ -186,7 +188,7 @@ Proven live: EKS + managed node group + Pod Identity add-on + RDS (backups, pass
 |---|---|
 | Infrastructure | Terraform · EKS · RDS PostgreSQL · S3 · ECR |
 | Security | IAM · GitHub OIDC · EKS Pod Identity · Secrets Manager · External Secrets Operator |
-| Data | DVC · MinIO (local) / S3 · Drain3 · pandas |
+| Data | DVC · SeaweedFS (local) / S3 · Drain3 · pandas |
 | Orchestration | Airflow (Helm) |
 | Tracking and registry | MLflow (Helm) · PostgreSQL · S3 |
 | Serving | FastAPI · Docker · Kubernetes · HPA |

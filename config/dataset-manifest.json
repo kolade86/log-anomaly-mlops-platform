@@ -1,0 +1,26 @@
+{
+  "source": {
+    "zenodo_record": 8196385,
+    "url": "https://zenodo.org/records/8196385/files/HDFS_v1.zip?download=1"
+  },
+  "archive": {
+    "file_name": "HDFS_v1.zip",
+    "size": 186645559,
+    "md5": "76a24b4d9a6164d543fb275f89773260",
+    "sha256": "04f919f2185821f23f045dca611a7586429bdabc601bd7b43f30005f8e289b01"
+  },
+  "files": {
+    "HDFS.log": {
+      "member": "HDFS.log",
+      "size": 1577982906,
+      "sha256": "0783096174d7832c618337f9609e06e04abd86ddd7089b3c12b407e63bfebc52",
+      "lines": 11175629
+    },
+    "anomaly_label.csv": {
+      "member": "preprocessed/anomaly_label.csv",
+      "size": 18637554,
+      "sha256": "1c711ed6c8848fc3243fb4d092f172f31d128c8a6ec7f26ebba72ab931885ed8",
+      "lines": 575062
+    }
+  }
+}

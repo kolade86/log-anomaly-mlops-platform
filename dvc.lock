@@ -1,0 +1,40 @@
+schema: '2.0'
+stages:
+  split:
+    cmd: python -m log_anomaly.data.split
+    deps:
+    - path: data/raw
+      hash: md5
+      md5: 0b061023e9649d67b38458998c886ab7.dir
+      size: 1596620460
+      nfiles: 2
+    - path: src/log_anomaly/data/split.py
+      hash: md5
+      md5: 1f344d9ae1e734bda4433e49a0efe6cc
+      size: 7193
+    params:
+      params.yaml:
+        split:
+          train: 0.6
+          heldout: 0.25
+    outs:
+    - path: data/splits/blocks.csv
+      hash: md5
+      md5: e3f954a856ae5b8dd5054ae1f4989ea1
+      size: 33042846
+    - path: data/splits/ct.log
+      hash: md5
+      md5: 79aa8d14b3fa47ee41b247140a03e177
+      size: 192220237
+    - path: data/splits/heldout.log
+      hash: md5
+      md5: eeb2cc1f036ba265a4b8c93e3fa8bea3
+      size: 361600421
+    - path: data/splits/summary.json
+      hash: md5
+      md5: 2d098e9f7a951963f04bbb10fbbc8dbf
+      size: 970
+    - path: data/splits/train.log
+      hash: md5
+      md5: 1ec6305b4296b4ae8f2b12bfaae2afbb
+      size: 1024162248
