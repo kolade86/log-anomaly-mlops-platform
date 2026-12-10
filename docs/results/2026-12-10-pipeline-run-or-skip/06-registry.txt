@@ -1,0 +1,18 @@
+# before the runs
+aliases: {'champion': '6'}
+v1 run 39502fd6 gate=pass outcome=None dag_run=None git=7b515d4
+v2 run f43bd4e6 gate=pass outcome=None dag_run=None git=b8beb8e
+v3 run dc5fd214 gate=pass outcome=registered dag_run=s1-full-run git=343da6f
+v4 run c23f0094 gate=pass outcome=registered dag_run=s4-retry git=07cbb13
+v5 run 4881a3c4 gate=pass outcome=registered dag_run=s4-retry-final git=e532659
+v6 run a6b3d7fe gate=pass outcome=registered dag_run=s2r-train git=39bc16a
+
+# after (nothing promoted: v6 is still champion)
+aliases: {'challenger': '7', 'champion': '6'}
+v1 run 39502fd6 gate=pass outcome=None dag_run=None git=7b515d4
+v2 run f43bd4e6 gate=pass outcome=None dag_run=None git=b8beb8e
+v3 run dc5fd214 gate=pass outcome=registered dag_run=s1-full-run git=343da6f
+v4 run c23f0094 gate=pass outcome=registered dag_run=s4-retry git=07cbb13
+v5 run 4881a3c4 gate=pass outcome=registered dag_run=s4-retry-final git=e532659
+v6 run a6b3d7fe gate=pass outcome=registered dag_run=s2r-train git=39bc16a
+v7 run ffc60147 gate=pass outcome=registered dag_run=p1-run-or-skip git=a1f22b0

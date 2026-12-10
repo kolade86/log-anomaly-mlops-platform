@@ -54,6 +54,10 @@ class PipelineError(RuntimeError):
     """A step failed (a command exited non-zero, or its output made no sense)."""
 
 
+class PermanentError(PipelineError):
+    """A failure that retrying can't fix: the DAG fails the task without retries."""
+
+
 @dataclass(frozen=True)
 class Settings:
     """Everything a task needs from its environment (Airflow connection and variables)."""
@@ -127,12 +131,64 @@ def stage_data_deps(dvc_yaml: dict, stage: str, dvc_files: set[str]) -> list[str
 
 
 def stage_status(output: str, stage: str) -> str:
-    """ "ran" or "skipped", from `dvc repro` output (a real run or a dry run)."""
+    """ "ran", "cached" (outputs restored from DVC's run cache) or "skipped", from `dvc repro`."""
     if f"Running stage '{stage}'" in output:
         return "ran"
-    if f"Stage '{stage}' didn't change" in output or f"Stage '{stage}' is cached" in output:
+    if f"Stage '{stage}' is cached" in output:
+        return "cached"
+    if f"Stage '{stage}' didn't change" in output:
         return "skipped"
-    raise PipelineError(f"can't tell from DVC's output whether stage {stage!r} ran")
+    raise PermanentError(f"can't tell from DVC's output whether stage {stage!r} ran")
+
+
+def _hashes(entries) -> dict[str, str | None]:
+    return {e["path"]: e.get("md5") for e in entries or []}
+
+
+def changes_to_run(stage: str, status: dict, lock: dict, dvc_files: dict[str, dict]) -> list[str]:
+    """Why `stage` must run (an empty list: it's up to date), without its data present.
+
+    `status` is `dvc status <stage> --json` in a clone where no data was pulled.
+    There, a data input or output shows as "deleted" or "not in cache": that's
+    expected (the data is in the object store) and not a change. What does count:
+
+    - a code or params dependency DVC reports modified (or new), a changed
+      command, or anything else DVC reports;
+    - a data input whose hash in this stage's dvc.lock entry differs from the
+      hash its producer recorded (an upstream stage's outputs in dvc.lock, or a
+      .dvc file): an upstream stage ran, so this one must too;
+    - no dvc.lock entry for the stage at all.
+
+    `dvc_files` maps each .dvc file (posix path) to its parsed content.
+    """
+    entry = lock.get("stages", {}).get(stage)
+    if entry is None:
+        return [f"stage {stage} has no dvc.lock entry"]
+    reasons = []
+    for item in status.get(stage, []):
+        if isinstance(item, str):  # e.g. "changed command", "always changed"
+            reasons.append(item)
+            continue
+        for path, change in item.get("changed deps", {}).items():
+            path = path.replace("\\", "/")
+            if isinstance(change, dict):  # params: {"train": "modified"}
+                reasons += [f"{path}: {k} {v}" for k, v in change.items()]
+            elif change != "deleted":
+                reasons.append(f"{path} {change}")
+    produced: dict[str, str | None] = {}
+    for name, other in lock.get("stages", {}).items():
+        if name != stage:
+            produced.update(_hashes(other.get("outs")))
+    for dvc_file, content in dvc_files.items():
+        base = dvc_file.rsplit("/", 1)[0] if "/" in dvc_file else ""
+        for out in content.get("outs", []):
+            produced[f"{base}/{out['path']}" if base else out["path"]] = out.get("md5")
+    for path, md5 in _hashes(entry.get("deps")).items():
+        if path in produced and produced[path] != md5:
+            reasons.append(
+                f"{path} changed upstream ({(md5 or '-')[:8]} -> {(produced[path] or '-')[:8]})"
+            )
+    return reasons
 
 
 def capture_run_id(output: str) -> str:
@@ -182,7 +238,10 @@ def summary_line(resolved: dict, stages: list[dict], outcome: dict | None, alrea
         return f"{head}: already processed: {already['outcome']} (run {already['run_id'][:8]})"
     ran = [s["stage"] for s in stages if s and s["status"] == "ran"]
     skipped = [s["stage"] for s in stages if s and s["status"] == "skipped"]
+    cached = [s["stage"] for s in stages if s and s["status"] == "cached"]
     work = f"ran {', '.join(ran) or 'nothing'}; skipped {', '.join(skipped) or 'nothing'}"
+    if cached:
+        work += f"; restored from DVC's run cache {', '.join(cached)}"
     result = outcome["message"] if outcome else "no outcome"
     return f"{head}: {work}: {result}"
 
@@ -315,11 +374,12 @@ def run_stage(
     with workspace(settings, git_sha, stage) as ws:
         ws.write_lock(lock)
         flags = ["--force"] if force else []
-        dry = ws.dvc("repro", "--single-item", stage, "--allow-missing", "--dry", *flags)
+        reasons = ["force_train"] if force else decide(ws, stage)
         result = {"stage": stage, "status": "skipped", "run_id": None, "lock": lock}
-        if stage_status(dry, stage) == "skipped":
+        if not reasons:
             print(f"stage {stage}: up to date, skipped (nothing downloaded)")
         else:
+            print(f"stage {stage}: runs because: {'; '.join(reasons)}")
             dvc_yaml = yaml.safe_load(ws.read("dvc.yaml"))
             dvc_files = {str(p.relative_to(ws.root).as_posix()) for p in ws.root.rglob("*.dvc")}
             deps = stage_data_deps(dvc_yaml, stage, dvc_files)
@@ -327,15 +387,37 @@ def run_stage(
                 ws.dvc("pull", *deps)  # transient: Airflow retries the task
             extra = {RUN_TAGS_ENV: json.dumps(run_tags)} if run_tags else None
             output = ws.dvc("repro", "--single-item", stage, *flags, code=True, extra_env=extra)
-            if stage_status(output, stage) != "ran":
-                raise PipelineError(f"stage {stage} was expected to run but DVC skipped it")
-            ws.dvc("push", stage)
-            result.update(status="ran", lock=ws.lock())
-            if stage == "train":
-                result["run_id"] = capture_run_id(output)
-            print(f"stage {stage}: ran and pushed its outputs")
+            status = stage_status(output, stage)
+            if status == "skipped":
+                # with its data present DVC found nothing to do: trust DVC
+                print(f"stage {stage}: DVC found it up to date once its inputs were pulled")
+            else:
+                ws.dvc("push", stage)
+                result.update(status=status, lock=ws.lock())
+                if status == "ran" and stage == "train":
+                    result["run_id"] = capture_run_id(output)
+                print(f"stage {stage}: {status} and pushed its outputs")
     result["seconds"] = round(time.perf_counter() - start, 1)
     return result
+
+
+def decide(ws: Workspace, stage: str) -> list[str]:
+    """Why the stage must run (empty: up to date), from `dvc status` and dvc.lock.
+
+    A failure here is deterministic (DVC can't read the project, or its answer
+    makes no sense), so it's a PermanentError: retrying won't help.
+    """
+    try:
+        status = json.loads(ws.dvc("status", stage, "--json").strip().splitlines()[-1])
+        dvc_files = {
+            str(p.relative_to(ws.root).as_posix()): yaml.safe_load(p.read_text(encoding="utf-8"))
+            for p in ws.root.rglob("*.dvc")
+            if p.is_file()  # not the .dvc/ folder itself
+        }
+        lock = yaml.safe_load(ws.lock())
+    except (PipelineError, OSError, ValueError, IndexError, yaml.YAMLError) as exc:
+        raise PermanentError(f"stage {stage}: can't decide whether it must run: {exc}") from exc
+    return changes_to_run(stage, status, lock, dvc_files)
 
 
 def find_processed(settings: Settings, key: str) -> dict | None:
@@ -353,7 +435,8 @@ def register(
     the MLflow calls (transient, and safe to repeat) retry, in process.
     """
     if train["status"] != "ran":
-        return asdict(Outcome("up to date", "no new model: the train stage was up to date"))
+        why = "restored from DVC's run cache" if train["status"] == "cached" else "up to date"
+        return asdict(Outcome("up to date", f"no new model: the train stage was {why}"))
     run_id = train["run_id"]
     # an earlier try of train may have logged a run before it failed: retire it first
     retired = retry_call(

@@ -164,11 +164,37 @@ stages:
       hash: md5
       md5: e3f954a856ae5b8dd5054ae1f4989ea1
       size: 33042846
-    - path: src/log_anomaly
+    - path: src/log_anomaly/features
       hash: md5
-      md5: 186a89cc5ad0d47874bd4cf8442e9ab5.dir
-      size: 98183
-      nfiles: 21
+      md5: 157a2c1ba6a56f1b289b167b844a5bc1.dir
+      size: 6701
+      nfiles: 2
+    - path: src/log_anomaly/packaging.py
+      hash: md5
+      md5: f5650844c953827bca343b074fcf389e
+      size: 3659
+    - path: src/log_anomaly/parsing
+      hash: md5
+      md5: 488b329319c3e6fc23fcbae9383a4781.dir
+      size: 10652
+      nfiles: 3
+    - path: src/log_anomaly/patterns.py
+      hash: md5
+      md5: 7a470ebea5053e90f6f99d74cf07725e
+      size: 406
+    - path: src/log_anomaly/pyfunc_model.py
+      hash: md5
+      md5: 14b43cd65931f6c94ab4200c70055754
+      size: 402
+    - path: src/log_anomaly/serving_model.py
+      hash: md5
+      md5: 115fa777427179e267eca7e5fa16f4f8
+      size: 6366
+    - path: src/log_anomaly/training
+      hash: md5
+      md5: 6d002c1355f33e7f9eee93c86628343c.dir
+      size: 16879
+      nfiles: 3
     params:
       params.yaml:
         train:
@@ -181,14 +207,14 @@ stages:
     outs:
     - path: artifacts/model
       hash: md5
-      md5: 063073d5be71eb832f8ca7275e76a084.dir
-      size: 5211110
-      nfiles: 32
+      md5: 8df7b15af351d81cd30cb319c0fd6996.dir
+      size: 5155103
+      nfiles: 20
     - path: artifacts/train_metrics.json
       hash: md5
       md5: 73975011b389c7326cd75b8fa04b0fef
       size: 1212
     - path: artifacts/train_timing.json
       hash: md5
-      md5: 5b38c1782e9648ff2f62e952760a0df8
-      size: 51
+      md5: b3d9524044fae02e2ef027d6e148e459
+      size: 52

@@ -113,3 +113,21 @@ def test_param_overrides_leave_params_yaml_alone(project, monkeypatch):
     assert (project / "params.yaml").read_text() == before
     with pytest.raises(SystemExit, match="KEY=VALUE"):
         train.main([*cli_args(project), "--set", "no_such_param=1"])
+
+
+def test_the_saved_model_is_portable_and_ships_only_the_scoring_code(project, monkeypatch):
+    import mlflow.pyfunc
+    import yaml
+
+    from log_anomaly.packaging import MODEL_CODE_FILES
+
+    monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+    train.main(cli_args(project))
+    model_dir = project / "artifacts/model"
+    conf = yaml.safe_load((model_dir / "MLmodel").read_text(encoding="utf-8"))
+    # the file's name, not the absolute (machine-specific) path it was saved from
+    assert conf["flavors"]["python_function"]["model_code_path"] == "pyfunc_model.py"
+    assert sorted(p.name for p in (model_dir / "code/log_anomaly").iterdir()) == sorted(
+        MODEL_CODE_FILES
+    )
+    mlflow.pyfunc.load_model(str(model_dir))  # and it loads from there

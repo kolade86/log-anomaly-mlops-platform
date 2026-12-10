@@ -16,7 +16,7 @@ rollback, and monitoring against SLOs.
 | 2 | Parser (Drain3) + features, shared by training and serving | done ([evidence](docs/results/2026-12-10-stage2-parser-features/)) |
 | 3 | Training + evaluation + MLflow tracking | done ([evidence](docs/results/2026-12-10-stage3-training/)) |
 | 4 | Gate + registry (aliases) + lineage tags | done ([evidence](docs/results/2026-12-10-stage4-gates-registry/)) |
-| 5 | Airflow DAG | done ([evidence](docs/results/2026-12-10-stage5-airflow/)) |
+| 5 | Airflow DAG | done ([evidence](docs/results/2026-12-10-stage5-airflow/); run-or-skip fix: [evidence](docs/results/2026-12-10-pipeline-run-or-skip/)) |
 | 6 | FastAPI `/detect`, `/health`, `/metrics` | done ([evidence](docs/results/2026-12-10-stage6-api/)) |
 | 7 | Monitoring locally: Prometheus, Grafana, Evidently | planned |
 | 8 | Local Kubernetes rehearsal: Argo CD, Helm for MLflow and Airflow | planned |
@@ -186,9 +186,15 @@ resolve_ref → check_already_done → split → parse → features → train �
   run has a real, pushed `git_sha`. Push before you trigger.
 - **One DVC stage per task.** `dvc.yaml` still defines the commands. A task
   pulls only its stage's inputs from the object store, runs the stage, pushes
-  its outputs, and hands the updated `dvc.lock` to the next task. A stage DVC
-  considers up to date is skipped without downloading anything. Tasks share no
-  filesystem, ready for the KubernetesExecutor.
+  its outputs, and hands the updated `dvc.lock` to the next task. Whether a
+  stage runs is decided before anything is downloaded, from `dvc status` and
+  `dvc.lock`: a changed code or params dependency, a changed command, or an
+  input an upstream stage just changed makes it run; otherwise it's skipped.
+  The run's log lists the reasons. Tasks share no filesystem, ready for the
+  KubernetesExecutor.
+- **The train stage depends only on the code the model ships** (patterns,
+  parsing, features, the pyfunc wrapper), the packaging and the training code;
+  changing the API, registry or orchestration code retrains nothing.
 - **Gates, then the registry.** `register` gates and registers the exact MLflow
   run this DAG run trained. **A rejection isn't a failure:** registered,
   rejected and already registered all end the task successfully. The run is
@@ -196,7 +202,8 @@ resolve_ref → check_already_done → split → parse → features → train �
   `dvc.lock` is logged with it.
 - **One run at a time** (`max_active_runs=1`; `train` holds the single slot of
   the `training` pool). Clone, DVC and MLflow steps retry twice with backoff;
-  the gates never retry.
+  the gates never retry, and neither does a failure retrying can't fix (DVC
+  can't decide whether a stage must run): that task fails at once.
 - **Idempotent.** The key is the commit + the raw-data and params hashes +
   `force_train`. The training run carries the key from the moment it is
   created. If MLflow already has a registered or rejected run for the key,
@@ -258,6 +265,10 @@ curl -s -X POST http://127.0.0.1:8000/detect -H "Content-Type: application/json"
 - A change to the parser/feature (scoring) code is a model change: it needs a
   retrain and a new registered version before an image with that code can
   serve it (enforced by the readiness code check).
+- **Models are portable.** A model records its code file by name and bundles
+  only the scoring code, so one trained on Windows loads on Linux as is. Older
+  versions (v1, trained on Windows before this fix) record an absolute Windows
+  path: the API reads it as the file name and logs a warning.
 - **Each prediction is logged** as one JSON line (request ID, group ID, score,
   outcome, unknown lines, model version, source), never with the raw lines.
 - **The image is slim:** it installs only `.[serve]` (FastAPI, uvicorn,

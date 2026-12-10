@@ -1,5 +1,6 @@
 """The pipeline's orchestration logic, without Airflow (runs in CI)."""
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -102,7 +103,7 @@ def test_stage_data_deps_skip_code(stage, expected):
 def test_stage_status():
     assert stage_status("Running stage 'train':\n> python -m ...", "train") == "ran"
     assert stage_status("Stage 'parse' didn't change, skipping", "parse") == "skipped"
-    assert stage_status("Stage 'split' is cached - skipping run", "split") == "skipped"
+    assert stage_status("Stage 'split' is cached - skipping run", "split") == "cached"
     with pytest.raises(PipelineError, match="can't tell"):
         stage_status("Stage 'parse' didn't change, skipping", "train")
 
@@ -300,3 +301,136 @@ def test_changed_paths_from_porcelain():
     many = "".join(f" M f{i}.py\n" for i in range(30))
     paths = changed_paths(many)
     assert len(paths) == 20 and paths[-1] == "... and 11 more"
+
+
+# run or skip: decided from `dvc status` and dvc.lock, without the data
+
+
+def lock_with(train_features_md5="a" * 32, features_out_md5="a" * 32, raw_in_split="r" * 32):
+    return {
+        "stages": {
+            "split": {
+                "deps": [{"path": "data/raw", "md5": raw_in_split + ".dir"}],
+                "outs": [{"path": "data/splits/train.log", "md5": "s" * 32}],
+            },
+            "features": {
+                "deps": [{"path": "data/splits/train.log", "md5": "s" * 32}],
+                "outs": [{"path": "data/features/train.parquet", "md5": features_out_md5}],
+            },
+            "train": {
+                "deps": [
+                    {"path": "data/features/train.parquet", "md5": train_features_md5},
+                    {"path": "src/log_anomaly/training", "md5": "c" * 32 + ".dir"},
+                ],
+                "outs": [{"path": "artifacts/model", "md5": "m" * 32 + ".dir"}],
+            },
+        }
+    }
+
+
+RAW_DVC = {"data/raw.dvc": {"outs": [{"path": "raw", "md5": "r" * 32 + ".dir"}]}}
+MISSING_DATA = {
+    "train": [
+        {"changed deps": {r"data\features\train.parquet": "deleted"}},
+        {"changed outs": {r"artifacts\model": "not in cache"}},
+    ]
+}
+
+
+def test_missing_data_alone_is_not_a_change():
+    assert pipeline.changes_to_run("train", MISSING_DATA, lock_with(), RAW_DVC) == []
+    assert pipeline.changes_to_run("train", {}, lock_with(), RAW_DVC) == []
+
+
+def test_code_params_and_command_changes_run_the_stage():
+    status = {
+        "train": [
+            {
+                "changed deps": {
+                    r"data\features\train.parquet": "deleted",
+                    r"src\log_anomaly\training": "modified",
+                    "params.yaml": {"train": "modified"},
+                }
+            },
+            "changed command",
+        ]
+    }
+    assert pipeline.changes_to_run("train", status, lock_with(), RAW_DVC) == [
+        "src/log_anomaly/training modified",
+        "params.yaml: train modified",
+        "changed command",
+    ]
+
+
+def test_an_upstream_change_runs_the_stage():
+    # features ran in an earlier task: its outs hash moved on, train's dep didn't
+    lock = lock_with(features_out_md5="b" * 32)
+    assert pipeline.changes_to_run("train", MISSING_DATA, lock, RAW_DVC) == [
+        "data/features/train.parquet changed upstream (aaaaaaaa -> bbbbbbbb)"
+    ]
+    # new raw data: data/raw.dvc no longer matches what split was run on
+    reasons = pipeline.changes_to_run("split", {}, lock_with(raw_in_split="o" * 32), RAW_DVC)
+    assert reasons == ["data/raw changed upstream (oooooooo -> rrrrrrrr)"]
+
+
+def test_a_stage_missing_from_the_lock_runs():
+    lock = lock_with()
+    del lock["stages"]["train"]
+    assert pipeline.changes_to_run("train", {}, lock, RAW_DVC) == [
+        "stage train has no dvc.lock entry"
+    ]
+
+
+def test_an_undecidable_stage_is_a_permanent_error(tmp_path):
+    class Garbled:
+        root = tmp_path
+
+        def dvc(self, *args, **kwargs):
+            return "not json"
+
+        def lock(self):
+            return "stages: {}"
+
+    with pytest.raises(pipeline.PermanentError, match="can't decide"):
+        pipeline.decide(Garbled(), "train")
+    assert issubclass(pipeline.PermanentError, PipelineError)  # still a pipeline failure
+
+
+def test_decide_reads_the_dvc_files_in_a_real_layout(tmp_path):
+    # a clone has a .dvc/ folder, which also matches *.dvc: only files are read
+    (tmp_path / ".dvc").mkdir()
+    (tmp_path / ".dvc" / "config").write_text("[core]\n")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "raw.dvc").write_text(yaml.safe_dump(RAW_DVC["data/raw.dvc"]))
+
+    class Clone:
+        root = tmp_path
+
+        def dvc(self, *args, **kwargs):
+            return "some DVC chatter\n" + json.dumps(MISSING_DATA)
+
+        def lock(self):
+            return yaml.safe_dump(lock_with())
+
+    assert pipeline.decide(Clone(), "train") == []
+    (tmp_path / "data" / "raw.dvc").write_text(
+        yaml.safe_dump({"outs": [{"path": "raw", "md5": "n" * 32 + ".dir"}]})
+    )
+    assert pipeline.decide(Clone(), "split")  # a new raw dataset: split must run
+
+
+def test_restored_from_the_run_cache():
+    assert stage_status(
+        "Stage 'train' is cached - skipping run, checking out outputs", "train"
+    ) == ("cached")
+    out = pipeline.register(None, SHA, {"status": "cached"}, "k", "r", "main")
+    assert out["outcome"] == "up to date" and "run cache" in out["message"]
+
+
+def test_the_train_stage_depends_on_exactly_the_model_code_packaging_and_training():
+    from log_anomaly.packaging import MODEL_CODE_FILES
+
+    deps = yaml.safe_load((ROOT / "dvc.yaml").read_text(encoding="utf-8"))["stages"]["train"]
+    code = {d for d in deps["deps"] if d.startswith("src/")}
+    expected = {f"src/log_anomaly/{e}" for e in MODEL_CODE_FILES if e != "__init__.py"}
+    assert code == expected | {"src/log_anomaly/packaging.py", "src/log_anomaly/training"}

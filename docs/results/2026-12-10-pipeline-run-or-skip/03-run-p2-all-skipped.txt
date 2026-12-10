@@ -1,0 +1,38 @@
+$ docker compose exec airflow-scheduler airflow dags trigger log_anomaly_training -r p2-all-skipped -c '{"git_ref": "fix/pipeline-run-or-skip", "force_train": false}'
+DAG run p2-all-skipped: success  conf={"git_ref": "fix/pipeline-run-or-skip", "force_train": false}
+  queued 2026-12-10T19:52:09.715518Z  start 2026-12-10T19:52:10.607466Z  end 2026-12-10T19:52:35.351874Z  duration 24.7 s
+  note: commit 8d40029 (fix/pipeline-run-or-skip), data 0b061023, key abbc41294399bb9a: ran nothing; skipped split, parse, features, train: no new model: the train stage was up to date
+  task                 state      try  seconds
+  resolve_ref          success      1      3.3
+  check_already_done   success      1      1.9
+  split                success      1      3.7
+  parse                success      1      3.6
+  features             success      1      3.8
+  train                success      1      3.6
+  register             success      1      0.2
+  summary              success      1      0.3
+  --- resolve_ref attempt=1
+    19:52:13 workspace resolve-pcdb3lwh deleted
+    19:52:13 git_ref fix/pipeline-run-or-skip -> commit 8d400292ddb377fa3322f5e3081d93ace19eb0a4, key abbc41294399bb9a
+  --- check_already_done attempt=1
+    19:52:16 key abbc41294399bb9a not processed yet
+  --- split attempt=1
+    19:52:20 stage split: up to date, skipped (nothing downloaded)
+    19:52:20 workspace split-mkpwjfb_ deleted
+    19:52:20 stage split: skipped in 3.4 s
+  --- parse attempt=1
+    19:52:24 stage parse: up to date, skipped (nothing downloaded)
+    19:52:24 workspace parse-o1ycvxmw deleted
+    19:52:24 stage parse: skipped in 3.3 s
+  --- features attempt=1
+    19:52:28 stage features: up to date, skipped (nothing downloaded)
+    19:52:28 workspace features-0s2c2n98 deleted
+    19:52:28 stage features: skipped in 3.5 s
+  --- train attempt=1
+    19:52:32 stage train: up to date, skipped (nothing downloaded)
+    19:52:32 workspace train-sapp2z5s deleted
+    19:52:32 stage train: skipped in 3.4 s
+  --- register attempt=1
+    19:52:33 outcome: no new model: the train stage was up to date
+  --- summary attempt=1
+    19:52:34 SUMMARY: commit 8d40029 (fix/pipeline-run-or-skip), data 0b061023, key abbc41294399bb9a: ran nothing; skipped split, parse, features, train: no new model: the train stage was up to date

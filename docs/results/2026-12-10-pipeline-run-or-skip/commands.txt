@@ -1,0 +1,20 @@
+# In the order they were run (Git Bash, repo root). Credentials come from .env.
+
+git push -u origin fix/pipeline-run-or-skip                       # WIP a1f22b0
+docker compose build airflow-scheduler
+docker compose up -d --wait airflow-apiserver airflow-scheduler airflow-dag-processor
+docker compose exec airflow-scheduler airflow dags trigger log_anomaly_training \
+  -r p1-run-or-skip -c '{"git_ref": "fix/pipeline-run-or-skip", "force_train": false}'
+
+# dvc.lock from the run that trained v7 (MLflow artifact pipeline/dvc.lock), then:
+git commit dvc.lock && git push                                   # WIP 8d40029
+docker compose exec airflow-scheduler airflow dags trigger log_anomaly_training \
+  -r p2-all-skipped -c '{"git_ref": "fix/pipeline-run-or-skip", "force_train": false}'
+
+GIT_SHA=a1f22b0 docker compose build api
+# for v in 7 1 6: set MODEL_VERSION=$v in .env, then
+docker compose up -d --wait api
+curl -s 127.0.0.1:8000/health/ready
+curl -s 127.0.0.1:8000/info
+docker compose logs api
+python scripts/replay.py --blocks 200 --out .replay/p-v$v.csv

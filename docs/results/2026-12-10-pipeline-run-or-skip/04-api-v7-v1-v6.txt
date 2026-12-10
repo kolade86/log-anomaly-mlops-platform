@@ -1,0 +1,40 @@
+# API image rebuilt from a1f22b0 (GIT_SHA=a1f22b0), MODEL_VERSION switched in .env
+
+$ MODEL_VERSION=7 docker compose up -d --wait api
+ Container log-anomaly-api-1 Healthy
+$ curl -s 127.0.0.1:8000/health/ready
+{"status":"ready","reason":"ready","model_name":"log-anomaly-detector","model_version":"7"}
+$ curl -s 127.0.0.1:8000/info
+{"app":{"name":"log-anomaly-api","version":"0.1.0","git_sha":"a1f22b0"},"model":{"assigned":{"name":"log-anomaly-detector","version":"7"},"status":"ready","reason":"ready","loaded":{"name":"log-anomaly-detector","version":"7","run_id":"ffc6014719cc40a4ba8f809c5383dae4","parser_version":"3a9ebcec2e195f80","threshold":0.6893409208003471,"loaded_at":"2026-12-10T19:53:00+00:00","load_seconds":1.021}}}
+$ docker compose logs api  (the model loader's lines)
+2026-12-10 19:52:59,727 INFO log_anomaly.api: log-anomaly-api 0.1.0 (git a1f22b0) starting: serving log-anomaly-detector v7
+2026-12-10 19:53:00,749 INFO log_anomaly.api: model log-anomaly-detector v7 ready in 1.0 s (run ffc6014719cc40a4ba8f809c5383dae4, parser 3a9ebcec2e195f80, threshold 0.6893)
+
+$ MODEL_VERSION=1 docker compose up -d --wait api
+ Container log-anomaly-api-1 Healthy
+$ curl -s 127.0.0.1:8000/health/ready
+{"status":"ready","reason":"ready","model_name":"log-anomaly-detector","model_version":"1"}
+$ curl -s 127.0.0.1:8000/info
+{"app":{"name":"log-anomaly-api","version":"0.1.0","git_sha":"a1f22b0"},"model":{"assigned":{"name":"log-anomaly-detector","version":"1"},"status":"ready","reason":"ready","loaded":{"name":"log-anomaly-detector","version":"1","run_id":"39502fd664644321a240dd526112e8d6","parser_version":"3a9ebcec2e195f80","threshold":0.6893409208003471,"loaded_at":"2026-12-10T19:53:17+00:00","load_seconds":1.015}}}
+$ docker compose logs api  (the model loader's lines)
+2026-12-10 19:53:16,780 INFO log_anomaly.api: log-anomaly-api 0.1.0 (git a1f22b0) starting: serving log-anomaly-detector v1
+2026-12-10 19:53:17,131 WARNING log_anomaly.api: log-anomaly-detector v1 records a Windows model_code_path (logged before the portable-path fix): read as its file name
+2026-12-10 19:53:17,795 INFO log_anomaly.api: model log-anomaly-detector v1 ready in 1.0 s (run 39502fd664644321a240dd526112e8d6, parser 3a9ebcec2e195f80, threshold 0.6893)
+
+$ MODEL_VERSION=6 docker compose up -d --wait api
+ Container log-anomaly-api-1 Healthy
+$ curl -s 127.0.0.1:8000/health/ready
+{"status":"ready","reason":"ready","model_name":"log-anomaly-detector","model_version":"6"}
+$ curl -s 127.0.0.1:8000/info
+{"app":{"name":"log-anomaly-api","version":"0.1.0","git_sha":"a1f22b0"},"model":{"assigned":{"name":"log-anomaly-detector","version":"6"},"status":"ready","reason":"ready","loaded":{"name":"log-anomaly-detector","version":"6","run_id":"a6b3d7fe09234dc6b852cd549577d674","parser_version":"3a9ebcec2e195f80","threshold":0.6893409208003471,"loaded_at":"2026-12-10T19:53:59+00:00","load_seconds":1.04}}}
+$ docker compose logs api  (the model loader's lines)
+2026-12-10 19:53:58,284 INFO log_anomaly.api: log-anomaly-api 0.1.0 (git a1f22b0) starting: serving log-anomaly-detector v6
+2026-12-10 19:53:59,325 INFO log_anomaly.api: model log-anomaly-detector v6 ready in 1.0 s (run a6b3d7fe09234dc6b852cd549577d674, parser 3a9ebcec2e195f80, threshold 0.6893)
+
+# what each version records (from the registry; the user folder is replaced by <user>)
+v1: model_code_path = C:\Users\<user>\AppData\Local\Temp\tmpbgr0c5np\model_files\code\log_anomaly\pyfunc_model.py
+     code/log_anomaly: __init__.py, data, features, parsing, patterns.py, pyfunc_model.py, registry, serving_model.py, training
+v6: model_code_path = /tmp/tmpeu1glyrr/model_files/code/log_anomaly/pyfunc_model.py
+     code/log_anomaly: __init__.py, data, features, orchestration, parsing, patterns.py, pyfunc_model.py, registry, serving_model.py, training
+v7: model_code_path = pyfunc_model.py
+     code/log_anomaly: __init__.py, features, parsing, patterns.py, pyfunc_model.py, serving_model.py

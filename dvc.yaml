@@ -52,7 +52,16 @@ stages:
       - data/features/heldout.parquet
       - data/splits/blocks.csv
       - artifacts/parser
-      - src/log_anomaly  # the model ships the whole package (code_paths)
+      # the code the model ships (packaging.MODEL_CODE_FILES, except the package's
+      # __init__.py, only its version string) and the training code; not the API,
+      # registry, orchestration or data modules: changing those retrains nothing
+      - src/log_anomaly/patterns.py
+      - src/log_anomaly/pyfunc_model.py
+      - src/log_anomaly/serving_model.py
+      - src/log_anomaly/features
+      - src/log_anomaly/parsing
+      - src/log_anomaly/packaging.py
+      - src/log_anomaly/training
     params:
       - train
     outs:

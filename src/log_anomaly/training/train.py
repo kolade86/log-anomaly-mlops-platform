@@ -49,8 +49,11 @@ import yaml
 from sklearn.ensemble import IsolationForest
 
 from log_anomaly.features.counts import to_x
+from log_anomaly.packaging import log_model as log_pyfunc_model
+from log_anomaly.packaging import pyfunc_kwargs
+from log_anomaly.packaging import save_model as save_pyfunc_model
 from log_anomaly.parsing.templates import Parser
-from log_anomaly.serving_model import anomaly_scores, pyfunc_kwargs
+from log_anomaly.serving_model import anomaly_scores
 from log_anomaly.training.evaluate import evaluate, threshold_for_alert_rate
 
 EXPERIMENT = "log-anomaly"
@@ -266,19 +269,18 @@ def log_run(
             kwargs = pyfunc_kwargs(
                 tmp / "model_files", parser_dir, result.estimator, result.threshold, columns
             )
-            mlflow.pyfunc.log_model(name="model", **kwargs)
+            log_pyfunc_model("model", **kwargs)  # a portable model-code path
         return run.info.run_id
 
 
 def save_model(result: TrainResult, data: Dataset, parser_dir: Path, out: Path) -> None:
     """The MLflow-format model, saved locally (the DVC output)."""
-    import mlflow
 
     shutil.rmtree(out, ignore_errors=True)
     columns = list(to_x(data.fit).columns)
     with tempfile.TemporaryDirectory() as tmp:
         kwargs = pyfunc_kwargs(Path(tmp), parser_dir, result.estimator, result.threshold, columns)
-        mlflow.pyfunc.save_model(path=str(out), **kwargs)
+        save_pyfunc_model(out, **kwargs)  # a portable model-code path
 
 
 def _overrides(pairs: list[str], params: dict) -> dict:

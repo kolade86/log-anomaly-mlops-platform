@@ -342,3 +342,12 @@ def test_a_model_logged_on_windows_loads_on_linux(tmp_path):
     linux = {"flavors": {"python_function": {"model_code_path": "/tmp/x/pyfunc_model.py"}}}
     (tmp_path / "MLmodel").write_text(json.dumps(linux), encoding="utf-8")
     assert normalise_model_code_path(tmp_path) is None
+
+
+def test_a_logged_model_records_its_code_by_name(served, tmp_path):
+    local = Path(mlflow.artifacts.download_artifacts(f"models:/{NAME}/1", dst_path=str(tmp_path)))
+    import yaml
+
+    conf = yaml.safe_load((local / "MLmodel").read_text(encoding="utf-8"))
+    assert conf["flavors"]["python_function"]["model_code_path"] == "pyfunc_model.py"
+    assert not (local / "code" / "log_anomaly" / "api").exists()  # only the scoring code
