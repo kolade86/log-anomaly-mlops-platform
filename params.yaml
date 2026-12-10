@@ -2,3 +2,17 @@ split:
   train: 0.60    # earliest 60% of blocks, by first-seen time
   heldout: 0.25  # next 25%: replayed through the live API
   # the remaining 15% is the CT slice, published later as a new data version
+
+parser:
+  # Masks, applied to each line's content in this order before template mining.
+  masks:
+    - mask: "<BLK>"
+      pattern: 'blk_-?\d+'  # must equal the block-ID rule in log_anomaly.data.split
+    - mask: "<IP>"
+      pattern: '(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?![\d.])'  # IPv4, optional port
+    - mask: "<NUM>"
+      pattern: '(?<![A-Za-z0-9])\d+(?![A-Za-z0-9])'  # numbers not part of a word
+  # Drain3 settings
+  sim_th: 0.5
+  depth: 4
+  max_children: 100

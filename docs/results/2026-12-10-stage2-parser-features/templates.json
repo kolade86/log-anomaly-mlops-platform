@@ -1,0 +1,225 @@
+{
+  "parser_version": "3a9ebcec2e195f80",
+  "templates": [
+    {
+      "id": "E1",
+      "template": "Receiving block <BLK> src: /<IP> dest: /<IP>",
+      "train_count": 1033272
+    },
+    {
+      "id": "E2",
+      "template": "BLOCK* NameSystem.addStoredBlock: blockMap updated: <IP> is added to <BLK> size <NUM>",
+      "train_count": 1031080
+    },
+    {
+      "id": "E3",
+      "template": "PacketResponder <NUM> for block <BLK> <*>",
+      "train_count": 1022438
+    },
+    {
+      "id": "E4",
+      "template": "Received block <BLK> of size <NUM> from /<IP>",
+      "train_count": 1022339
+    },
+    {
+      "id": "E5",
+      "template": "Deleting block <BLK> file <*>",
+      "train_count": 957358
+    },
+    {
+      "id": "E6",
+      "template": "BLOCK* NameSystem.delete: <BLK> is added to invalidSet of <IP>",
+      "train_count": 953448
+    },
+    {
+      "id": "E7",
+      "template": "<IP> Served block <BLK> to /<IP>",
+      "train_count": 426284
+    },
+    {
+      "id": "E8",
+      "template": "<IP>:Got exception while serving <BLK> to /<IP>:",
+      "train_count": 356207
+    },
+    {
+      "id": "E9",
+      "template": "BLOCK* NameSystem.allocateBlock: <*> <BLK>",
+      "train_count": 345036
+    },
+    {
+      "id": "E10",
+      "template": "Verification succeeded for <BLK>",
+      "train_count": 113166
+    },
+    {
+      "id": "E11",
+      "template": "Received block <BLK> src: /<IP> dest: /<IP> of size <NUM>",
+      "train_count": 4413
+    },
+    {
+      "id": "E12",
+      "template": "<IP>:Transmitted block <BLK> to /<IP>",
+      "train_count": 4295
+    },
+    {
+      "id": "E13",
+      "template": "<IP> Starting thread to transfer block <BLK> to <IP>",
+      "train_count": 4210
+    },
+    {
+      "id": "E14",
+      "template": "BLOCK* ask <IP> to replicate <BLK> to datanode(s) <IP>",
+      "train_count": 4210
+    },
+    {
+      "id": "E15",
+      "template": "Unexpected error trying to delete block <BLK>. BlockInfo not found in volumeMap.",
+      "train_count": 3342
+    },
+    {
+      "id": "E16",
+      "template": "writeBlock <BLK> received exception java.io.IOException: Could not read from stream",
+      "train_count": 2174
+    },
+    {
+      "id": "E17",
+      "template": "BLOCK* NameSystem.addStoredBlock: addStoredBlock request received for <BLK> on <IP> size <NUM> But it does not belong to any file.",
+      "train_count": 1261
+    },
+    {
+      "id": "E18",
+      "template": "Receiving empty packet for block <BLK>",
+      "train_count": 717
+    },
+    {
+      "id": "E19",
+      "template": "BLOCK* NameSystem.addStoredBlock: Redundant addStoredBlock request received for <BLK> on <IP> size <NUM>",
+      "train_count": 626
+    },
+    {
+      "id": "E20",
+      "template": "<IP> Starting thread to transfer block <BLK> to <IP>, <IP>",
+      "train_count": 119
+    },
+    {
+      "id": "E21",
+      "template": "BLOCK* ask <IP> to replicate <BLK> to datanode(s) <IP> <IP>",
+      "train_count": 119
+    },
+    {
+      "id": "E22",
+      "template": "Exception in receiveBlock for block <BLK> java.io.IOException: Connection reset by peer",
+      "train_count": 48
+    },
+    {
+      "id": "E23",
+      "template": "writeBlock <BLK> received exception java.io.IOException: Connection reset by peer",
+      "train_count": 48
+    },
+    {
+      "id": "E24",
+      "template": "writeBlock <BLK> received exception <*>",
+      "train_count": 34
+    },
+    {
+      "id": "E25",
+      "template": "Changing block file offset of block <BLK> from <NUM> to <NUM> meta file offset to <NUM>",
+      "train_count": 23
+    },
+    {
+      "id": "E26",
+      "template": "PendingReplicationMonitor timed out block <BLK>",
+      "train_count": 22
+    },
+    {
+      "id": "E27",
+      "template": "Exception in receiveBlock for block <BLK> <*>",
+      "train_count": 21
+    },
+    {
+      "id": "E28",
+      "template": "PacketResponder <BLK> <NUM> Exception <*>",
+      "train_count": 19
+    },
+    {
+      "id": "E29",
+      "template": "<IP>:Exception writing block <BLK> to mirror <IP>",
+      "train_count": 17
+    },
+    {
+      "id": "E30",
+      "template": "PacketResponder <BLK> <NUM> Exception java.net.SocketTimeoutException: <NUM> millis timeout while waiting for channel to be ready for read. ch : java.nio.channels.SocketChannel[connected local=/<IP> remote=/<IP>]",
+      "train_count": 13
+    },
+    {
+      "id": "E31",
+      "template": "PacketResponder <BLK> <NUM> Exception java.io.InterruptedIOException: Interruped while waiting for IO on channel java.nio.channels.SocketChannel[connected local=/<IP> remote=/<IP>]. <NUM> millis timeout left.",
+      "train_count": 11
+    },
+    {
+      "id": "E32",
+      "template": "<IP>:Failed to transfer <BLK> to <IP> got java.io.IOException: Connection reset by peer",
+      "train_count": 8
+    },
+    {
+      "id": "E33",
+      "template": "writeBlock <BLK> received exception java.io.IOException: Block <BLK> is valid, and cannot be written to.",
+      "train_count": 8
+    },
+    {
+      "id": "E34",
+      "template": "writeBlock <BLK> received exception java.net.SocketTimeoutException: <NUM> millis timeout while waiting for channel to be ready for <*> ch : java.nio.channels.SocketChannel[connected local=/<IP> remote=/<IP>]",
+      "train_count": 8
+    },
+    {
+      "id": "E35",
+      "template": "Exception in receiveBlock for block <BLK> java.io.InterruptedIOException: Interruped while waiting for IO on channel java.nio.channels.SocketChannel[connected local=/<IP> remote=/<IP>]. <NUM> millis timeout left.",
+      "train_count": 6
+    },
+    {
+      "id": "E36",
+      "template": "writeBlock <BLK> received exception java.io.InterruptedIOException: Interruped while waiting for IO on channel java.nio.channels.SocketChannel[connected local=/<IP> remote=/<IP>]. <NUM> millis timeout left.",
+      "train_count": 5
+    },
+    {
+      "id": "E37",
+      "template": "BLOCK* Removing block <BLK> from neededReplications as it does not belong to any file.",
+      "train_count": 4
+    },
+    {
+      "id": "E38",
+      "template": "PacketResponder <BLK> <NUM> Exception java.io.IOException: Broken pipe",
+      "train_count": 4
+    },
+    {
+      "id": "E39",
+      "template": "writeBlock <BLK> received exception java.io.IOException: <*> <*>",
+      "train_count": 3
+    },
+    {
+      "id": "E40",
+      "template": "PacketResponder <BLK> <NUM> Exception java.io.IOException: Connection reset by peer",
+      "train_count": 2
+    },
+    {
+      "id": "E41",
+      "template": "Exception in receiveBlock for block <BLK> java.net.SocketTimeoutException: <NUM> millis timeout while waiting for channel to be ready for write. ch : java.nio.channels.SocketChannel[connected local=/<IP> remote=/<IP>]",
+      "train_count": 1
+    },
+    {
+      "id": "E42",
+      "template": "PacketResponder <BLK> <NUM> Exception java.io.InterruptedIOException: Interruped while waiting for IO on channel java.nio.channels.SocketChannel[closed]. <NUM> millis timeout left.",
+      "train_count": 1
+    },
+    {
+      "id": "E43",
+      "template": "Reopen Block <BLK>",
+      "train_count": 1
+    },
+    {
+      "id": "E44",
+      "template": "writeBlock <BLK> received exception java.net.NoRouteToHostException: No route to host",
+      "train_count": 1
+    }
+  ]
+}

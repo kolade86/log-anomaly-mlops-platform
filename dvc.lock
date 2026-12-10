@@ -38,3 +38,105 @@ stages:
       hash: md5
       md5: 1ec6305b4296b4ae8f2b12bfaae2afbb
       size: 1024162248
+  parse:
+    cmd: python -m log_anomaly.parsing.templates
+    deps:
+    - path: data/splits/train.log
+      hash: md5
+      md5: 1ec6305b4296b4ae8f2b12bfaae2afbb
+      size: 1024162248
+    - path: src/log_anomaly/data/split.py
+      hash: md5
+      md5: 1f344d9ae1e734bda4433e49a0efe6cc
+      size: 7193
+    - path: src/log_anomaly/parsing
+      hash: md5
+      md5: dd3a9ff3cb9be0351edcd510e6e9cdf8.dir
+      size: 29262
+      nfiles: 6
+    params:
+      params.yaml:
+        parser:
+          masks:
+          - mask: <BLK>
+            pattern: blk_-?\d+
+          - mask: <IP>
+            pattern: (?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?![\d.])
+          - mask: <NUM>
+            pattern: (?<![A-Za-z0-9])\d+(?![A-Za-z0-9])
+          sim_th: 0.5
+          depth: 4
+          max_children: 100
+    outs:
+    - path: artifacts/parse_metrics.json
+      hash: md5
+      md5: 4ad6c561ef387e4380fecf50daaf5d2f
+      size: 290
+    - path: artifacts/parser
+      hash: md5
+      md5: b1df2412a61c5fff716b06618e736283.dir
+      size: 7714
+      nfiles: 2
+  features:
+    cmd: python -m log_anomaly.features.counts
+    deps:
+    - path: artifacts/parser
+      hash: md5
+      md5: b1df2412a61c5fff716b06618e736283.dir
+      size: 7714
+      nfiles: 2
+    - path: data/splits/blocks.csv
+      hash: md5
+      md5: e3f954a856ae5b8dd5054ae1f4989ea1
+      size: 33042846
+    - path: data/splits/ct.log
+      hash: md5
+      md5: 79aa8d14b3fa47ee41b247140a03e177
+      size: 192220237
+    - path: data/splits/heldout.log
+      hash: md5
+      md5: eeb2cc1f036ba265a4b8c93e3fa8bea3
+      size: 361600421
+    - path: data/splits/summary.json
+      hash: md5
+      md5: 2d098e9f7a951963f04bbb10fbbc8dbf
+      size: 970
+    - path: data/splits/train.log
+      hash: md5
+      md5: 1ec6305b4296b4ae8f2b12bfaae2afbb
+      size: 1024162248
+    - path: src/log_anomaly/data/split.py
+      hash: md5
+      md5: 1f344d9ae1e734bda4433e49a0efe6cc
+      size: 7193
+    - path: src/log_anomaly/features
+      hash: md5
+      md5: 7bed395f425f5aef8b4445dc9a5fb139.dir
+      size: 16355
+      nfiles: 4
+    - path: src/log_anomaly/parsing
+      hash: md5
+      md5: dd3a9ff3cb9be0351edcd510e6e9cdf8.dir
+      size: 29262
+      nfiles: 6
+    outs:
+    - path: data/features/ct.parquet
+      hash: md5
+      md5: e90b9b3199a949e0932df3b755d806c8
+      size: 1660151
+    - path: data/features/features_summary.json
+      hash: md5
+      md5: 2966be33dac9898760f54f5ccf4e50cd
+      size: 971
+    - path: data/features/features_timing.json
+      hash: md5
+      md5: a2abd33b6bd033695f80d6b4a97126b3
+      size: 282
+    - path: data/features/heldout.parquet
+      hash: md5
+      md5: 4c3a19146898d14a9df85f7b0777ab12
+      size: 2754641
+    - path: data/features/train.parquet
+      hash: md5
+      md5: 41124bf1f1970934946aaccf678d4ad2
+      size: 6612938
