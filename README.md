@@ -17,7 +17,7 @@ rollback, and monitoring against SLOs.
 | 3 | Training + evaluation + MLflow tracking | done ([evidence](docs/results/2026-12-10-stage3-training/)) |
 | 4 | Gate + registry (aliases) + lineage tags | done ([evidence](docs/results/2026-12-10-stage4-gates-registry/)) |
 | 5 | Airflow DAG | done ([evidence](docs/results/2026-12-10-stage5-airflow/)) |
-| 6 | FastAPI `/detect`, `/health`, `/metrics` | planned |
+| 6 | FastAPI `/detect`, `/health`, `/metrics` | done ([evidence](docs/results/2026-12-10-stage6-api/)) |
 | 7 | Monitoring locally: Prometheus, Grafana, Evidently | planned |
 | 8 | Local Kubernetes rehearsal: Argo CD, Helm for MLflow and Airflow | planned |
 | 9 | Terraform AWS layer + Argo CD bootstrap | planned |
@@ -44,11 +44,12 @@ cp .env.example .env               # then replace each change-me with a random v
                                    # python -c "import secrets; print(secrets.token_hex(20))"
                                    # (AIRFLOW_FERNET_KEY needs a Fernet key: see the file)
 docker compose up -d --wait        # SeaweedFS (127.0.0.1:8333), Postgres, MLflow (127.0.0.1:5000),
-                                   # Airflow (127.0.0.1:8080); the first run builds two images
+                                   # Airflow (127.0.0.1:8080), the API (127.0.0.1:8000);
+                                   # the first run builds three images
 scripts/create_bucket.sh           # creates the "dvc" and "mlflow" buckets; safe to repeat
 
 python -m venv .venv && source .venv/Scripts/activate   # bin/activate on Linux/macOS
-pip install -e . -r requirements-dev.txt
+pip install -e ".[train,serve]" -r requirements-dev.txt   # everything, for development
 pip install --no-deps -r requirements-fit.txt   # Drain3, for fitting the parser (see the file)
 
 set -a; . ./.env; set +a           # DVC's credentials go in .dvc/config.local (gitignored)
@@ -214,15 +215,74 @@ docker compose exec airflow-scheduler airflow dags trigger log_anomaly_training 
 `git_ref` is a branch, tag or commit SHA; `force_train` runs the train stage
 even if DVC says it's up to date. Each run's summary line is its note in the UI.
 
+## Inference API
+
+The API (`src/log_anomaly/api/`, image `docker/api/Dockerfile`) serves **one
+pinned model version** from the registry at **http://127.0.0.1:8000**. Every
+response names the version that answered it.
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/detect -H "Content-Type: application/json" -d '{
+  "source": "hdfs_replay",
+  "groups": [{"id": "blk_-1608999687919862906", "lines": [
+    "081109 203518 143 INFO dfs.DataNode$DataXceiver: Receiving block blk_-1608999687919862906 src: /10.250.19.102:54106 dest: /10.250.19.102:50010",
+    "081109 203519 145 INFO dfs.DataNode$PacketResponder: PacketResponder 2 for block blk_-1608999687919862906 terminating"]}]}'
+# {"model_name":"log-anomaly-detector","model_version":"1","request_id":"...",
+#  "groups":[{"id":"blk_-1608999687919862906","score":0.714,"is_anomaly":true,"unknown_lines":0,"n_lines":2}]}
+# (a block cut down to two lines looks unusual; whole blocks are what the model expects)
+```
+
+| Endpoint | What it returns |
+|---|---|
+| `POST /detect` | a score per group: `score` (higher is more anomalous), `is_anomaly`, `unknown_lines` (lines no template matches), `n_lines`; header `X-Model-Version`. 503 until ready |
+| `GET /health/live` | 200 while the process is up |
+| `GET /health/ready` | 200 only once the assigned version is loaded and checked; otherwise 503 with the reason |
+| `GET /info` | the app version and Git commit, and the loaded model: version, run ID, parser version, threshold, load time |
+| `GET /metrics` | Prometheus metrics, labelled by model version and traffic source (never by group ID) |
+
+- **A request** carries `source` (`hdfs_replay` or `k8s_live`) and groups of
+  raw lines. Each group is scored as one unit: an HDFS block, or later a time
+  window of Kubernetes logs. Limits (groups, lines, line length, body size)
+  return 413 or 422; they're settings (`MAX_GROUPS`, `MAX_LINES`,
+  `MAX_LINE_LENGTH`, `MAX_BODY_BYTES`).
+- **The version is pinned:** `MODEL_VERSION` (required, a number; aliases and
+  "latest" are refused) and `MODEL_NAME`. Locally it's in `.env`; from stage 12
+  it's pinned in Git. A new model needs no new image: change the pin and
+  restart (`docker compose up -d api`).
+- **Ready means checked.** At startup the API resolves `models:/<name>/<version>`,
+  checks that the version's run passed the gates (`gate_result=pass`), checks
+  that the model's bundled scoring code is the code in the image, loads it with
+  pickle loading off, and runs a warm-up prediction on the model's own input
+  example. Any failure keeps it at 503 with the reason (in the body and the
+  logs), and the process keeps running.
+- A change to the parser/feature (scoring) code is a model change: it needs a
+  retrain and a new registered version before an image with that code can
+  serve it (enforced by the readiness code check).
+- **Each prediction is logged** as one JSON line (request ID, group ID, score,
+  outcome, unknown lines, model version, source), never with the raw lines.
+- **The image is slim:** it installs only `.[serve]` (FastAPI, uvicorn,
+  prometheus-client, pydantic-settings, mlflow-skinny, plus the core: pandas,
+  scikit-learn, skops). No Drain3, DVC, Airflow or full MLflow. It runs as a
+  non-root user with a read-only root filesystem.
+
+Replay held-out blocks through it and measure it live (latency, and precision,
+recall and F1 against the labels):
+
+```bash
+python scripts/replay.py --blocks 2000                   # results in .replay/
+python scripts/replay.py --blocks 200 --compare-model artifacts/model   # parity check too
+```
+
 ## Cleaning up
 
 ```bash
 scripts/clean_local.sh --dry-run   # list what the project stores, with sizes
 scripts/clean_local.sh             # delete what dvc pull or the download can restore,
-                                   # and Airflow's logs and leftover workspaces (.airflow)
+                                   # Airflow's logs and leftover workspaces (.airflow),
+                                   # and the replay results (.replay)
 scripts/clean_local.sh --all       # also delete the Docker volumes (DVC data; MLflow and
-                                   # Airflow databases) and images, the Airflow image included:
-                                   # the data must then be downloaded again
+                                   # Airflow databases) and images, the Airflow and API images
+                                   # included: the data must then be downloaded again
 ```
 
 ## Docs

@@ -1,0 +1,23 @@
+$ python scripts/replay.py --blocks 2000 --batch 50 --out .replay/v1-2000.csv --compare-model artifacts/model --compare-blocks 200
+replay of heldout.log to http://127.0.0.1:8000/detect (source=hdfs_replay)
+  blocks read      2000 (skipped 0; read in 2.5 s)
+  blocks scored    2000 in 40 requests, 0 failed
+  model versions   {'1': 40}
+  duration         1.6 s (1243 blocks/s, 16627 lines/s)
+  latency/request  p50 30 ms, p95 59 ms, p99 131 ms (max 131 ms; 50 blocks, ~669 lines per request)
+  lines            26761, unknown 0 (0.000%)
+  live quality     2000 labelled blocks, 35 anomalies: precision 0.5517, recall 0.9143, F1 0.6882, FPR 1.3232%  (tp 32, fp 26, fn 3, tn 1939)
+  results          .replay\v1-2000.csv
+  parity           200 blocks vs artifacts\model: 200 identical scores (max abs diff 0), 200 same is_anomaly
+
+# a larger run, for the latency and memory under load
+$ python scripts/replay.py --blocks 20000 --batch 50 --out .replay/v1-20000.csv
+replay of heldout.log to http://127.0.0.1:8000/detect (source=hdfs_replay)
+  blocks read      20000 (skipped 0; read in 2.6 s)
+  blocks scored    20000 in 400 requests, 0 failed
+  model versions   {'1': 400}
+  duration         14.8 s (1349 blocks/s, 21189 lines/s)
+  latency/request  p50 32 ms, p95 54 ms, p99 129 ms (max 145 ms; 50 blocks, ~785 lines per request)
+  lines            314073, unknown 4 (0.001%)
+  live quality     20000 labelled blocks, 778 anomalies: precision 0.7234, recall 0.3663, F1 0.4863, FPR 0.5671%  (tp 285, fp 109, fn 493, tn 19113)
+  results          .replay\v1-20000.csv

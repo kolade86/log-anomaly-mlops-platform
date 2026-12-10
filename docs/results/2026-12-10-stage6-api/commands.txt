@@ -1,0 +1,49 @@
+# Stage 6 live proof: commands (10 Dec 2026, times UTC). .env holds MODEL_VERSION=1.
+
+# build (the image holds no model)
+GIT_SHA="$(git rev-parse --short HEAD)-dirty" docker compose build api
+
+# 1. everything up, time to ready
+docker compose stop
+time docker compose up -d --wait
+docker compose logs api | grep -E "starting|ready in"
+curl -s http://127.0.0.1:8000/health/ready
+curl -s http://127.0.0.1:8000/info
+
+# 2. replay 2,000 held-out blocks; parity on 200 of them against artifacts/model
+python scripts/replay.py --blocks 2000 --batch 50 --out .replay/v1-2000.csv \
+  --compare-model artifacts/model --compare-blocks 200
+python scripts/replay.py --blocks 20000 --batch 50 --out .replay/v1-20000.csv   # with docker stats sampled
+
+# 3. switch the pin to v6 (the environment overrides .env), replay the same blocks, compare
+MODEL_VERSION=6 docker compose up -d --wait api
+curl -s http://127.0.0.1:8000/info
+python scripts/replay.py --blocks 2000 --batch 50 --out .replay/v6-2000.csv
+#   then .replay/v1-2000.csv and .replay/v6-2000.csv compared block by block
+
+# 4. a bad pin, then back to 1
+MODEL_VERSION=999 docker compose up -d api
+sleep 45
+curl -s http://127.0.0.1:8000/health/ready ; curl -s http://127.0.0.1:8000/health/live
+docker inspect log-anomaly-api-1 --format '{{.State.Running}} {{.RestartCount}}'
+docker compose up -d --wait api
+
+# 5. traffic, then /metrics
+python scripts/replay.py --blocks 500 --batch 50
+curl -s -X POST http://127.0.0.1:8000/detect -H "Content-Type: application/json" -d @request.json
+curl -s http://127.0.0.1:8000/metrics
+
+# 6. image, memory, Trivy (the same pinned scanner and options as CI)
+docker image ls log-anomaly/api:0.1.0
+docker stats --no-stream
+TRIVY=aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY" \
+  image --scanners vuln --severity HIGH,CRITICAL --exit-code 0 log-anomaly/api:0.1.0
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY" \
+  image --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 1 log-anomaly/api:0.1.0
+
+# installs
+python -m venv serve-venv && serve-venv/bin/pip install ".[serve]" && serve-venv/bin/python scripts/check_serve_deps.py
+docker compose build airflow-init
+docker run --rm -v "$PWD/tests/dags:/opt/airflow/tests-dags:ro" log-anomaly/airflow:3.4.0 \
+  bash -c "pip install -q pytest==9.2.0 && python -m pytest -q /opt/airflow/tests-dags"

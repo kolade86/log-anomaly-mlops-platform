@@ -1,6 +1,7 @@
 name: CI
 
-# Lint, unit tests and the DAG integrity test: no AWS credentials, no secrets.
+# Lint, unit tests, the DAG integrity test, the slim serving install, and the API
+# image (built and scanned with Trivy): no AWS credentials, no secrets.
 on:
   pull_request:
     branches: [main]
@@ -36,7 +37,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install -e . -r requirements-dev.txt
+          pip install -e ".[train,serve]" -r requirements-dev.txt
           pip install --no-deps -r requirements-fit.txt  # drain3 pins clash with MLflow
 
       - name: pre-commit
@@ -72,3 +73,68 @@ jobs:
           docker run --rm -v "$PWD/tests/dags:/opt/airflow/tests-dags:ro" log-anomaly/airflow:ci \
             bash -c "pip install -q pytest==9.2.0 && \
                      python -m pytest -q -p no:cacheprovider /opt/airflow/tests-dags"
+
+  serve-deps:
+    name: Slim serving install (clean virtualenv)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: pip install ".[serve]", then check what it brought
+        run: |
+          python -m venv /tmp/serve
+          /tmp/serve/bin/pip install -q ".[serve]"
+          /tmp/serve/bin/python scripts/check_serve_deps.py
+
+  api-image:
+    name: API image (build, slim check, Trivy scan)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build the API image (layers cached between runs)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/api/Dockerfile
+          tags: log-anomaly/api:ci
+          build-args: GIT_SHA=${{ github.sha }}
+          load: true
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+
+      - name: No training packages in the image; the API imports
+        run: |
+          docker run --rm --read-only --tmpfs /tmp -v "$PWD/scripts:/scripts:ro" \
+            log-anomaly/api:ci python /scripts/check_serve_deps.py
+          docker image ls log-anomaly/api:ci
+
+      # Trivy runs from its image, pinned by digest (not a third-party action).
+      - name: Trivy, report HIGH and CRITICAL
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$HOME/.cache/trivy:/root/.cache/trivy" "$TRIVY_IMAGE" \
+            image --scanners vuln --severity HIGH,CRITICAL --exit-code 0 log-anomaly/api:ci
+
+      - name: Trivy, fail on CRITICAL with a fix available
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$HOME/.cache/trivy:/root/.cache/trivy" "$TRIVY_IMAGE" \
+            image --scanners vuln --severity CRITICAL --ignore-unfixed --skip-db-update \
+            --exit-code 1 log-anomaly/api:ci

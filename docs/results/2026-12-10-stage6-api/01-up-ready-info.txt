@@ -1,0 +1,45 @@
+$ docker compose up -d --wait        # every service, the api included (after docker compose stop)
+docker compose up -d --wait: exit 0 in 38376 ms
+api container started 2026-12-10T18:04:46.510880764Z
+2026-12-10 18:04:53,504 INFO log_anomaly.api: log-anomaly-api 0.1.0 (git 0d5e8e4-dirty) starting: serving log-anomaly-detector v1
+2026-12-10 18:04:57,528 INFO log_anomaly.api: model logged on Windows: its model_code_path is read as its file name
+2026-12-10 18:04:58,164 INFO log_anomaly.api: model log-anomaly-detector v1 ready in 4.7 s (run 39502fd664644321a240dd526112e8d6, parser 3a9ebcec2e195f80, threshold 0.6893)
+airflow-apiserver Up 23 seconds (healthy)
+airflow-dag-processor Up 23 seconds
+airflow-scheduler Up 11 seconds (healthy)
+api Up 21 seconds (healthy)
+mlflow Up 32 seconds (healthy)
+objectstore Up 38 seconds (healthy)
+postgres Up 38 seconds (healthy)
+
+$ curl -s -w "HTTP %{http_code}" http://127.0.0.1:8000/health/ready
+{"status":"ready","reason":"ready","model_name":"log-anomaly-detector","model_version":"1"}
+HTTP 200
+$ curl -s http://127.0.0.1:8000/info
+{
+    "app": {
+        "name": "log-anomaly-api",
+        "version": "0.1.0",
+        "git_sha": "0d5e8e4-dirty"
+    },
+    "model": {
+        "assigned": {
+            "name": "log-anomaly-detector",
+            "version": "1"
+        },
+        "status": "ready",
+        "reason": "ready",
+        "loaded": {
+            "name": "log-anomaly-detector",
+            "version": "1",
+            "run_id": "39502fd664644321a240dd526112e8d6",
+            "parser_version": "3a9ebcec2e195f80",
+            "threshold": 0.6893409208003471,
+            "loaded_at": "2026-12-10T18:04:58+00:00",
+            "load_seconds": 4.659
+        }
+    }
+}
+$ curl -s http://127.0.0.1:8000/health/live
+{"status":"alive"}
+HTTP 200

@@ -1,0 +1,26 @@
+$ MODEL_VERSION=999 docker compose up -d api
+ Container log-anomaly-api-1 Recreate
+ Container log-anomaly-api-1 Recreated
+ Container log-anomaly-api-1 Starting
+ Container log-anomaly-api-1 Started
+# 45 s later
+$ curl -s http://127.0.0.1:8000/health/ready
+{"status":"failed","reason":"RestException: RESOURCE_DOES_NOT_EXIST: Model Version (name=log-anomaly-detector, version=999) not found","model_name":"log-anomaly-detector","model_version":"999"}
+HTTP 503
+$ curl -s http://127.0.0.1:8000/health/live
+{"status":"alive"}
+HTTP 200
+$ curl -s -X POST http://127.0.0.1:8000/detect ...
+{"detail":"model not ready: RestException: RESOURCE_DOES_NOT_EXIST: Model Version (name=log-anomaly-detector, version=999) not found"}
+HTTP 503
+$ docker inspect (state, restarts)
+running=true health=starting restarts=0 started=2026-12-10T18:06:17.611083855Z
+$ docker compose logs api
+2026-12-10 18:06:23,744 INFO log_anomaly.api: log-anomaly-api 0.1.0 (git 0d5e8e4-dirty) starting: serving log-anomaly-detector v999
+2026-12-10 18:06:23,764 ERROR log_anomaly.api: model not loaded, not ready: RestException: RESOURCE_DOES_NOT_EXIST: Model Version (name=log-anomaly-detector, version=999) not found
+$ curl -s http://127.0.0.1:8000/metrics | grep ready
+log_anomaly_ready 0.0
+$ docker compose up -d --wait api   # MODEL_VERSION=1 from .env
+ Container log-anomaly-api-1 Started
+ Container log-anomaly-api-1 Healthy
+{"status":"ready","reason":"ready","model_name":"log-anomaly-detector","model_version":"1"}
