@@ -16,7 +16,7 @@ rollback, and monitoring against SLOs.
 | 2 | Parser (Drain3) + features, shared by training and serving | done ([evidence](docs/results/2026-12-10-stage2-parser-features/)) |
 | 3 | Training + evaluation + MLflow tracking | done ([evidence](docs/results/2026-12-10-stage3-training/)) |
 | 4 | Gate + registry (aliases) + lineage tags | done ([evidence](docs/results/2026-12-10-stage4-gates-registry/)) |
-| 5 | Airflow DAG | done ([evidence](docs/results/2026-12-10-stage5-airflow/)) |
+| 5 | Airflow DAG | done ([evidence](docs/results/2026-12-10-stage5-airflow/); run-or-skip fix: [evidence](docs/results/2026-12-10-pipeline-run-or-skip/)) |
 | 6 | FastAPI `/detect`, `/health`, `/metrics` | done ([evidence](docs/results/2026-12-10-stage6-api/)) |
 | 7 | Monitoring locally: Prometheus, Grafana, Evidently | planned |
 | 8 | Local Kubernetes rehearsal: Argo CD, Helm for MLflow and Airflow | planned |

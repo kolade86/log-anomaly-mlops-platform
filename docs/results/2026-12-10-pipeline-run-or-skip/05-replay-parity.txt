@@ -1,0 +1,36 @@
+$ python scripts/replay.py --blocks 200   (API on v1)
+replay of heldout.log to http://127.0.0.1:8000/detect (source=hdfs_replay)
+  blocks read      200 (skipped 0; read in 2.4 s)
+  blocks scored    200 in 4 requests, 0 failed
+  model versions   {'1': 4}
+  duration         0.2 s (1109 blocks/s, 15096 lines/s)
+  latency/request  p50 29 ms, p95 76 ms, p99 76 ms (max 76 ms; 50 blocks, ~681 lines per request)
+  lines            2723, unknown 0 (0.000%)
+  live quality     200 labelled blocks, 3 anomalies: precision 0.3750, recall 1.0000, F1 0.5455, FPR 2.5381%  (tp 3, fp 5, fn 0, tn 192)
+  results          .replay/p-v1.csv
+
+$ python scripts/replay.py --blocks 200   (API on v7)
+replay of heldout.log to http://127.0.0.1:8000/detect (source=hdfs_replay)
+  blocks read      200 (skipped 0; read in 2.4 s)
+  blocks scored    200 in 4 requests, 0 failed
+  model versions   {'7': 4}
+  duration         0.2 s (1061 blocks/s, 14449 lines/s)
+  latency/request  p50 49 ms, p95 57 ms, p99 57 ms (max 57 ms; 50 blocks, ~681 lines per request)
+  lines            2723, unknown 0 (0.000%)
+  live quality     200 labelled blocks, 3 anomalies: precision 0.3750, recall 1.0000, F1 0.5455, FPR 2.5381%  (tp 3, fp 5, fn 0, tn 192)
+  results          .replay/p-v7.csv
+
+$ python scripts/replay.py --blocks 200   (API on v6)
+replay of heldout.log to http://127.0.0.1:8000/detect (source=hdfs_replay)
+  blocks read      200 (skipped 0; read in 2.4 s)
+  blocks scored    200 in 4 requests, 0 failed
+  model versions   {'6': 4}
+  duration         0.2 s (1144 blocks/s, 15576 lines/s)
+  latency/request  p50 40 ms, p95 60 ms, p99 60 ms (max 60 ms; 50 blocks, ~681 lines per request)
+  lines            2723, unknown 0 (0.000%)
+  live quality     200 labelled blocks, 3 anomalies: precision 0.3750, recall 1.0000, F1 0.5455, FPR 2.5381%  (tp 3, fp 5, fn 0, tn 192)
+  results          .replay/p-v6.csv
+
+# the three results files compared, block by block
+v7 vs v6: 200 blocks, max abs score diff 0.0, same is_anomaly 200
+v7 vs v1: 200 blocks, max abs score diff 0.0, same is_anomaly 200
