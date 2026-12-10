@@ -240,3 +240,10 @@ def test_promoting_a_version_that_failed_the_gates_is_refused(registry):
     assert promote.promote(client, "1", yes, out=out.append) == 1
     assert "didn't pass the gates" in out[0]
     assert reg.alias_version(client, "champion") is None
+
+
+def test_the_confirmation_cannot_be_skipped(capsys):
+    with pytest.raises(SystemExit) as exc:
+        promote.main(["--version", "1", "--yes"])
+    assert exc.value.code == 2  # argparse: unrecognized argument
+    assert "unrecognized arguments: --yes" in capsys.readouterr().err

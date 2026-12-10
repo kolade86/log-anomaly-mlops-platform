@@ -1,0 +1,48 @@
+{
+  "run_id": "a1cce77b0e394219bf81614433a265e1",
+  "result": "fail",
+  "settings": {
+    "min_heldout_f1": 0.5,
+    "max_heldout_fpr": 0.01,
+    "min_champion_improvement": 0.0
+  },
+  "gates": {
+    "quality": {
+      "status": "pass",
+      "reason": "held-out F1 0.5362 >= 0.5000 and FPR 0.0884% <= 1.0000%",
+      "details": {
+        "heldout_f1": 0.5362273579013116,
+        "min_heldout_f1": 0.5,
+        "heldout_fpr": 0.0008836143418509924,
+        "max_heldout_fpr": 0.01
+      }
+    },
+    "champion": {
+      "status": "pass",
+      "reason": "candidate held-out F1 0.5362 vs champion v1 0.5362 (needs >= 0.5362; compared on logged metrics: same benchmark: held-out features 4c3a1914, parser 3a9ebcec2e195f80): a tie, which passes",
+      "details": {
+        "champion_version": "1",
+        "candidate_f1": 0.5362273579013116,
+        "champion_f1": 0.5362273579013116,
+        "min_improvement": 0.0,
+        "path": "logged metrics",
+        "note": "same benchmark: held-out features 4c3a1914, parser 3a9ebcec2e195f80"
+      }
+    },
+    "reproducibility": {
+      "status": "fail",
+      "reason": "the run was trained from uncommitted changes (git_dirty=true) on commit b8beb8e: commit, then retrain",
+      "details": {
+        "git_sha": "b8beb8e6196309d6d791e5392aca44a039754529",
+        "git_dirty": "true"
+      }
+    },
+    "lineage": {
+      "status": "pass",
+      "reason": "all 7 lineage tags present",
+      "details": {
+        "missing": []
+      }
+    }
+  }
+}

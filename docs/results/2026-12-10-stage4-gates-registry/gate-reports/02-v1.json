@@ -1,0 +1,43 @@
+{
+  "run_id": "39502fd664644321a240dd526112e8d6",
+  "result": "pass",
+  "settings": {
+    "min_heldout_f1": 0.5,
+    "max_heldout_fpr": 0.01,
+    "min_champion_improvement": 0.0
+  },
+  "gates": {
+    "quality": {
+      "status": "pass",
+      "reason": "held-out F1 0.5362 >= 0.5000 and FPR 0.0884% <= 1.0000%",
+      "details": {
+        "heldout_f1": 0.5362273579013116,
+        "min_heldout_f1": 0.5,
+        "heldout_fpr": 0.0008836143418509924,
+        "max_heldout_fpr": 0.01
+      }
+    },
+    "champion": {
+      "status": "pass",
+      "reason": "no champion: quality gate only",
+      "details": {
+        "path": "none"
+      }
+    },
+    "reproducibility": {
+      "status": "pass",
+      "reason": "trained from clean commit 7b515d4",
+      "details": {
+        "git_sha": "7b515d42797c20852e053c034b233ccba693f87d",
+        "git_dirty": "false"
+      }
+    },
+    "lineage": {
+      "status": "pass",
+      "reason": "all 7 lineage tags present",
+      "details": {
+        "missing": []
+      }
+    }
+  }
+}

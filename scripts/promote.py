@@ -12,7 +12,10 @@ results, lineage), asks y/N, then:
 
 Versions that didn't pass the gates (tag `gate_result` other than "pass") are
 refused. `--rollback` points `champion` back at the current champion's
-`previous_champion`, after confirmation. `--yes` skips the question.
+`previous_champion`, after confirmation.
+
+There is deliberately no way to skip the question (no `--yes`): promotion is
+the human gate. Tests pass a `confirm` function to `promote` and `rollback`.
 
 This is the local stand-in for promotion. In stage 12, promotion becomes "open
 a PR that pins the version" followed by an Argo Rollouts canary, and the
@@ -147,7 +150,6 @@ def main(argv: list[str] | None = None) -> None:
     which = ap.add_mutually_exclusive_group(required=True)
     which.add_argument("--version")
     which.add_argument("--rollback", action="store_true")
-    ap.add_argument("--yes", action="store_true", help="don't ask for confirmation")
     args = ap.parse_args(argv)
     if not os.environ.get("MLFLOW_TRACKING_URI"):
         sys.exit("set MLFLOW_TRACKING_URI")
@@ -156,8 +158,7 @@ def main(argv: list[str] | None = None) -> None:
     from mlflow import MlflowClient
 
     client = MlflowClient()
-    confirm = (lambda _prompt: True) if args.yes else ask
-    code = rollback(client, confirm) if args.rollback else promote(client, args.version, confirm)
+    code = rollback(client) if args.rollback else promote(client, args.version)
     sys.exit(code)
 
 

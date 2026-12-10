@@ -1,0 +1,22 @@
+python 3.12.10 | mlflow 3.18.1
+MLFLOW_ALLOW_PICKLE_DESERIALIZATION = false
+
+models:/log-anomaly-detector@champion: 29 files; pickle by name: []; pickle by content: []
+   MLmodel
+   artifacts/config.json
+   artifacts/estimator.skops
+   artifacts/parser/parser.json
+   artifacts/parser/templates.json
+   conda.yaml
+   input_example.json
+   pyfunc_model.py
+   python_env.yaml
+   requirements.txt
+   serving_input_example.json
+   code/log_anomaly/... (18 files)
+
+loaded with log_anomaly.serving_model.LogAnomalyModel | estimator IsolationForest
+log_anomaly imported from: code/log_anomaly (inside the downloaded model, not the repo)
+
+parity on 200,000 held-out lines (15,187 blocks): registered champion vs artifacts/model: identical
+re-score of v1 on all held-out raw lines: F1 0.5362273579 in 26 s (logged: 0.5362273579)
