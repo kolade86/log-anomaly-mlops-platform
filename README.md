@@ -18,7 +18,7 @@ rollback, and monitoring against SLOs.
 | 4 | Gate + registry (aliases) + lineage tags | done ([evidence](docs/results/2026-12-10-stage4-gates-registry/)) |
 | 5 | Airflow DAG | done ([evidence](docs/results/2026-12-10-stage5-airflow/); run-or-skip fix: [evidence](docs/results/2026-12-10-pipeline-run-or-skip/)) |
 | 6 | FastAPI `/detect`, `/health`, `/metrics` | done ([evidence](docs/results/2026-12-10-stage6-api/)) |
-| 7 | Monitoring locally: Prometheus, Grafana, Evidently | planned |
+| 7 | Monitoring locally: Prometheus, Grafana, Evidently | done ([evidence](docs/results/2026-12-10-stage7-monitoring/)) |
 | 8 | Local Kubernetes rehearsal: Argo CD, Helm for MLflow and Airflow | planned |
 | 9 | Terraform AWS layer + Argo CD bootstrap | planned |
 | 10 | Security: Pod Identity, Secrets Manager + ESO | planned |
@@ -44,9 +44,11 @@ cp .env.example .env               # then replace each change-me with a random v
                                    # python -c "import secrets; print(secrets.token_hex(20))"
                                    # (AIRFLOW_FERNET_KEY needs a Fernet key: see the file)
 docker compose up -d --wait        # SeaweedFS (127.0.0.1:8333), Postgres, MLflow (127.0.0.1:5000),
-                                   # Airflow (127.0.0.1:8080), the API (127.0.0.1:8000);
-                                   # the first run builds three images
-scripts/create_bucket.sh           # creates the "dvc" and "mlflow" buckets; safe to repeat
+                                   # Airflow (127.0.0.1:8080), the API (127.0.0.1:8000), and
+                                   # monitoring: Prometheus (:9090), Alertmanager (:9093),
+                                   # Grafana (:3000), the monitor (:8090); the first run
+                                   # builds four images
+scripts/create_bucket.sh           # creates the "dvc", "mlflow" and "capture" buckets; safe to repeat
 
 python -m venv .venv && source .venv/Scripts/activate   # bin/activate on Linux/macOS
 pip install -e ".[train,serve]" -r requirements-dev.txt   # everything, for development
@@ -272,7 +274,7 @@ curl -s -X POST http://127.0.0.1:8000/detect -H "Content-Type: application/json"
 - **Each prediction is logged** as one JSON line (request ID, group ID, score,
   outcome, unknown lines, model version, source), never with the raw lines.
 - **The image is slim:** it installs only `.[serve]` (FastAPI, uvicorn,
-  prometheus-client, pydantic-settings, mlflow-skinny, plus the core: pandas,
+  prometheus-client, pydantic-settings, mlflow-skinny, boto3 for capture, plus the core: pandas,
   scikit-learn, skops). No Drain3, DVC, Airflow or full MLflow. It runs as a
   non-root user with a read-only root filesystem.
 
@@ -284,6 +286,89 @@ python scripts/replay.py --blocks 2000                   # results in .replay/
 python scripts/replay.py --blocks 200 --compare-model artifacts/model   # parity check too
 ```
 
+Incident simulations (each says SIMULATION in its output):
+
+```bash
+python scripts/replay.py --only-anomalies --blocks 300        # an anomaly-rate spike
+python scripts/replay.py --corrupt-rate 0.3 --blocks 5000     # lines no template knows
+python scripts/replay.py --source k8s_live --synthetic 500    # Kubernetes-style lines,
+                                                              # in one-minute groups
+python scripts/replay.py --port 8001                          # the api-v7 preview (below)
+```
+
+## Monitoring
+
+Service health, data quality, drift and live model quality, **per model
+version**, all locally in Docker Compose:
+
+| What | Where |
+|---|---|
+| Grafana: dashboards "Log anomaly: Service" and "Log anomaly: Model" (provisioned from `monitoring/grafana/`, user `admin`, password `GRAFANA_ADMIN_PASSWORD` in `.env`) | http://127.0.0.1:3000 |
+| Prometheus (recording and alert rules in `monitoring/prometheus/rules/`) | http://127.0.0.1:9090 |
+| Alertmanager (sends every alert to the monitor's webhook) | http://127.0.0.1:9093 |
+| The monitor: `/metrics`, `/status` (the last cycle), `/alerts` (deliveries received) | http://127.0.0.1:8090 |
+| SLOs: availability 99.5%, p95 under 250 ms for requests of 50 groups or fewer | [docs/slo.md](docs/slo.md) |
+
+**How it works:**
+
+- **Prediction capture.** The API writes one record per scored group to the
+  `capture` bucket, as hourly-partitioned JSON Lines
+  (`source=<source>/date=<d>/hour=<h>/`): the prediction, the model version and
+  the group's feature vector (its template counts). **Never the raw lines.**
+  It never slows down or breaks serving: requests only fill a bounded buffer,
+  and a background thread parses and writes, using at most a quarter of the
+  CPU. When it can't keep up, or the object store is down, it drops and counts
+  (`log_anomaly_capture_dropped_total`). `CAPTURE_ENABLED=false` turns it off.
+- **The monitor** (its own service and image) reads the last 15 minutes of
+  capture every minute and computes:
+  - **data quality** per source: the unknown-line rate, empty, oversized and
+    incomplete groups;
+  - **drift** with **Evidently**: each feature's PSI against a sample of the
+    **training features of the version being served** (found from its run's
+    lineage tag, read straight from the DVC remote), the share of drifted
+    features and the top ones;
+  - **live quality** per version: precision, recall, F1 and FPR against the
+    labels (`blocks.csv`, standing in for ground truth that arrives later),
+    and the ratio to the version's benchmark (held-out) F1.
+
+  Below a minimum sample (drift: 500 groups; quality: 1,000 groups with 20
+  anomalies) it reports **insufficient data**, never 0. Evidently doesn't run
+  on pandas 3 yet, so the monitor image has its own dependencies
+  (`requirements-monitor.txt`, pandas 2.3). It never runs scoring code.
+- **Two sources, kept apart.** `hdfs_replay` (labelled held-out HDFS) measures
+  the model. `k8s_live` (unlabelled Kubernetes logs) measures only the
+  integration: volume and unknown-line rate, on its own dashboard row. It
+  **never** enters drift or quality: the model was trained on HDFS, so those
+  numbers would mean nothing for it.
+
+**Alerts** (thresholds in one place: `monitoring/prometheus/rules/thresholds.yml`;
+unit-tested with `promtool test rules`):
+
+| Alert | Fires when | Severity |
+|---|---|---|
+| `ApiDown` | an API can't be scraped for 1 min | critical |
+| `ApiNotReady` | an API is up but its model isn't ready for 2 min | critical |
+| `HighErrorRate` | over 5% of `/detect` requests are 5xx over 5 min | critical |
+| `LatencySLOBreach` | p95 of `/detect` (≤ 50 groups) is over 250 ms for 5 min | warning |
+| `UnknownLineRateHigh` | over 5% of `hdfs_replay` lines are unknown over 5 min | warning |
+| `FeatureDriftDetected` | over 20% of features drifted, with enough data, for 2 min | warning |
+| `LiveQualityDegraded` | live F1 below 0.8 × the benchmark F1, with enough data, for 5 min | critical |
+| `CaptureFailing` | capture dropped records in the last 5 min | warning |
+| `MonitorStale` | no good monitor cycle for 5 min, or the monitor is down | warning |
+
+The drift threshold sits above what clean held-out traffic already shows: the
+held-out period differs from the training period, and 13-15% of features
+(6-7 of 46) drift with no incident at all.
+
+**Per-version views (a canary preview).** A second API pinned to v7 runs only
+when asked; the dashboards then show both versions side by side:
+
+```bash
+docker compose --profile compare up -d --wait api-v7   # on 127.0.0.1:8001
+python scripts/replay.py --blocks 5000 --port 8001
+docker compose --profile compare stop api-v7
+```
+
 ## Cleaning up
 
 ```bash
@@ -291,14 +376,16 @@ scripts/clean_local.sh --dry-run   # list what the project stores, with sizes
 scripts/clean_local.sh             # delete what dvc pull or the download can restore,
                                    # Airflow's logs and leftover workspaces (.airflow),
                                    # and the replay results (.replay)
-scripts/clean_local.sh --all       # also delete the Docker volumes (DVC data; MLflow and
-                                   # Airflow databases) and images, the Airflow and API images
-                                   # included: the data must then be downloaded again
+scripts/clean_local.sh --all       # also delete the Docker volumes (DVC data and capture;
+                                   # MLflow and Airflow databases; Prometheus, Alertmanager
+                                   # and Grafana) and images, the Airflow, API and monitor
+                                   # images included: the data must then be downloaded again
 ```
 
 ## Docs
 
 - [Design](docs/design.md)
+- [SLOs](docs/slo.md)
 - [Results and evidence](docs/results/)
 
 ## Dataset credit

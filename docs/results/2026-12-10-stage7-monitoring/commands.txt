@@ -1,0 +1,40 @@
+# Stage 7 live proof: the commands (Git Bash, from the repo root, the stack's .env in place)
+
+# the stack, monitoring included; the capture bucket
+scripts/create_bucket.sh
+GIT_SHA=$(git rev-parse --short HEAD) docker compose build api monitor
+docker compose up -d --wait
+
+# 1. baseline
+python scripts/replay.py --blocks 10000 --rate 2
+
+# 2. per version (v7 on 8001, only with the profile)
+docker compose --profile compare up -d --wait api-v7
+python scripts/replay.py --blocks 5000 --skip 10000 --rate 2
+python scripts/replay.py --blocks 5000 --skip 10000 --rate 2 --port 8001
+
+# 3. corruption (a simulation), then clean traffic
+python scripts/replay.py --blocks 5000 --skip 20000 --rate 1 --corrupt-rate 0.3
+python scripts/replay.py --blocks 25000 --skip 30000 --rate 1
+
+# 4. k8s_live (a simulation), between two monitor cycles
+python scripts/replay.py --source k8s_live --synthetic 2000 --rate 5
+
+# 5. API down
+docker compose stop api      # wait for ApiDown to fire and be delivered
+docker compose start api     # wait for the resolution
+
+# 6. capture outage, while a replay runs
+python scripts/replay.py --blocks 12000 --rate 1 &
+docker compose stop objectstore   # wait for CaptureFailing to fire and be delivered
+docker compose start objectstore  # it resolves after 5 minutes without a drop
+
+# 7. resources
+docker stats --no-stream
+docker system df -v
+
+# the evidence's sources
+curl -s 'http://127.0.0.1:9090/api/v1/query?query=ALERTS'      # Prometheus
+curl -s http://127.0.0.1:9093/api/v2/alerts                      # Alertmanager
+curl -s http://127.0.0.1:8090/alerts                             # the monitor's receiver
+curl -s http://127.0.0.1:8090/status                             # the monitor's last cycle

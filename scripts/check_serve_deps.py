@@ -11,7 +11,14 @@ import sys
 from importlib.metadata import PackageNotFoundError, distribution
 
 EXCLUDED = ("drain3", "dvc", "apache-airflow", "mlflow", "matplotlib", "pyarrow")
-EXPECTED = ("mlflow-skinny", "fastapi", "uvicorn", "prometheus-client", "pydantic-settings")
+EXPECTED = (
+    "boto3",
+    "mlflow-skinny",
+    "fastapi",
+    "uvicorn",
+    "prometheus-client",
+    "pydantic-settings",
+)
 
 
 def installed(name: str) -> str | None:

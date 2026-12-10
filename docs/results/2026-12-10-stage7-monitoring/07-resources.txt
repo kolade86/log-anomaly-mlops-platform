@@ -1,0 +1,93 @@
+# Scenario 7: resources
+
+### memory per service (docker stats --no-stream, 21:39 UTC, all idle after scenario 6)
+
+container                              memory / host limit    CPU
+log-anomaly-airflow-apiserver-1   298.5MiB / 23.1GiB   0.14%
+log-anomaly-airflow-dag-processor-1   190.8MiB / 23.1GiB   1.19%
+log-anomaly-airflow-scheduler-1   458.6MiB / 23.1GiB   2.38%
+log-anomaly-alertmanager-1   23.22MiB / 23.1GiB   0.11%
+log-anomaly-api-1   238.9MiB / 23.1GiB   0.24%
+log-anomaly-api-v7-1   219.4MiB / 23.1GiB   0.22%
+log-anomaly-grafana-1   266.6MiB / 23.1GiB   1.22%
+log-anomaly-mlflow-1   2.77GiB / 23.1GiB   11.24%
+log-anomaly-monitor-1   1.014GiB / 23.1GiB   0.15%
+log-anomaly-objectstore-1   308.8MiB / 23.1GiB   0.46%
+log-anomaly-postgres-1   85.91MiB / 23.1GiB   6.44%
+log-anomaly-prometheus-1   64.67MiB / 23.1GiB   0.47%
+
+Stage 7 adds: monitor 1.014 GiB, grafana 266.6 MiB, prometheus 64.7 MiB, alertmanager 23.2 MiB
+(about 1.37 GiB), plus api-v7 219.4 MiB while --profile compare runs. The whole stack: about 5.9 GiB.
+MLflow's 2.77 GiB is its own server workers, job runner and huey consumers (as before stage 7).
+
+### disk added
+
+images:  log-anomaly/monitor:0.1.0 832 MB, grafana/grafana 1479 MB, prom/prometheus 272 MB,
+         prom/alertmanager 88 MB (about 2.67 GB in all; the API image grew 471 -> 493 MB for boto3)
+volumes:
+log-anomaly_objectstore-data    1         498.5MB
+log-anomaly_prometheus-data     1         2.735MB
+log-anomaly_grafana-data        1         93.2MB
+log-anomaly_alertmanager-data   1         381B
+capture: 1193 objects, 39.2 MB in the capture bucket (inside the object store volume) for
+         about 82,000 captured groups: about 0.5 KB a record, feature vector included
+
+### the monitor image: what dominates its 832 MB (site-packages 732 MB)
+
+pyarrow 166, plotly 95, scipy 81 (+30 libs), pandas 45, statsmodels 44, sklearn 34, numpy 30 (+23 libs),
+botocore 29, evidently 28 MB. plotly, statsmodels, scipy and sklearn come with Evidently.
+
+### Trivy (aquasec/trivy 0.77.0, pinned) on log-anomaly/monitor:0.1.0
+
+by severity: {'LOW': 68, 'HIGH': 47, 'MEDIUM': 55, 'UNKNOWN': 18}
+with a fix: {}
+HIGH bsdutils 1:2.41.5-0+deb13u1 - CVE-2026-76642
+HIGH bsdutils 1:2.41.5-0+deb13u1 - CVE-2026-78408
+HIGH bsdutils 1:2.41.5-0+deb13u1 - CVE-2026-78409
+HIGH bsdutils 1:2.41.5-0+deb13u1 - CVE-2026-78410
+HIGH libacl1 2.3.2-2+b1 - CVE-2026-54369
+HIGH libblkid1 2.41.5-0+deb13u1 - CVE-2026-76642
+HIGH libblkid1 2.41.5-0+deb13u1 - CVE-2026-78408
+HIGH libblkid1 2.41.5-0+deb13u1 - CVE-2026-78409
+HIGH libblkid1 2.41.5-0+deb13u1 - CVE-2026-78410
+HIGH liblastlog2-2 2.41.5-0+deb13u1 - CVE-2026-76642
+HIGH liblastlog2-2 2.41.5-0+deb13u1 - CVE-2026-78408
+HIGH liblastlog2-2 2.41.5-0+deb13u1 - CVE-2026-78409
+HIGH liblastlog2-2 2.41.5-0+deb13u1 - CVE-2026-78410
+HIGH libmount1 2.41.5-0+deb13u1 - CVE-2026-76642
+HIGH libmount1 2.41.5-0+deb13u1 - CVE-2026-78408
+HIGH libmount1 2.41.5-0+deb13u1 - CVE-2026-78409
+HIGH libmount1 2.41.5-0+deb13u1 - CVE-2026-78410
+HIGH libncursesw6 6.5+20250216-2 - CVE-2025-69720
+HIGH libsmartcols1 2.41.5-0+deb13u1 - CVE-2026-76642
+HIGH libsmartcols1 2.41.5-0+deb13u1 - CVE-2026-78408
+HIGH libsmartcols1 2.41.5-0+deb13u1 - CVE-2026-78409
+HIGH libsmartcols1 2.41.5-0+deb13u1 - CVE-2026-78410
+HIGH libsqlite3-0 3.46.1-7+deb13u2 - CVE-2026-119373
+HIGH libsqlite3-0 3.46.1-7+deb13u2 - CVE-2026-119374
+HIGH libsqlite3-0 3.46.1-7+deb13u2 - CVE-2026-119379
+HIGH libsystemd0 257.13-1~deb13u1 - CVE-2026-16742
+HIGH libtinfo6 6.5+20250216-2 - CVE-2025-69720
+HIGH libudev1 257.13-1~deb13u1 - CVE-2026-16742
+HIGH libuuid1 2.41.5-0+deb13u1 - CVE-2026-76642
+HIGH libuuid1 2.41.5-0+deb13u1 - CVE-2026-78408
+HIGH libuuid1 2.41.5-0+deb13u1 - CVE-2026-78409
+HIGH libuuid1 2.41.5-0+deb13u1 - CVE-2026-78410
+HIGH login 1:4.16.0-2+really2.41.5-0+deb13u1 - CVE-2026-76642
+HIGH login 1:4.16.0-2+really2.41.5-0+deb13u1 - CVE-2026-78408
+HIGH login 1:4.16.0-2+really2.41.5-0+deb13u1 - CVE-2026-78409
+HIGH login 1:4.16.0-2+really2.41.5-0+deb13u1 - CVE-2026-78410
+HIGH mount 2.41.5-0+deb13u1 - CVE-2026-76642
+HIGH mount 2.41.5-0+deb13u1 - CVE-2026-78408
+HIGH mount 2.41.5-0+deb13u1 - CVE-2026-78409
+HIGH mount 2.41.5-0+deb13u1 - CVE-2026-78410
+HIGH ncurses-base 6.5+20250216-2 - CVE-2025-69720
+HIGH ncurses-bin 6.5+20250216-2 - CVE-2025-69720
+HIGH perl-base 5.40.1-6+deb13u1 - CVE-2026-9538
+HIGH util-linux 2.41.5-0+deb13u1 - CVE-2026-76642
+HIGH util-linux 2.41.5-0+deb13u1 - CVE-2026-78408
+HIGH util-linux 2.41.5-0+deb13u1 - CVE-2026-78409
+HIGH util-linux 2.41.5-0+deb13u1 - CVE-2026-78410
+
+0 CRITICAL, so the CI gate (CRITICAL with a fix) passes. Every HIGH is a Debian base package with
+no fix released (the same base as the API image); none is in a Python package.

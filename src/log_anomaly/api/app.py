@@ -26,6 +26,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
+from log_anomaly.api.capture import Capture, S3Sink, pending_items
 from log_anomaly.api.metrics import Metrics
 from log_anomaly.api.model_loader import ModelLoader
 from log_anomaly.api.schemas import DetectRequest, DetectResponse, GroupResult
@@ -136,12 +137,37 @@ def _check_limits(req: DetectRequest, settings: Settings) -> None:
             )
 
 
-def create_app(settings: Settings | None = None, client=None, start_loading: bool = True):
-    """The app. `client` (an MlflowClient) and `start_loading` are for tests."""
+def model_parser(model):
+    """The parser the served model loaded (its own templates), for capture's features."""
+    return model.pyfunc.unwrap_python_model().parser
+
+
+def create_app(
+    settings: Settings | None = None, client=None, start_loading: bool = True, capture_sink=None
+):
+    """The app. `client` (an MlflowClient), `start_loading` and `capture_sink` (where
+    capture writes, instead of the object store; it turns capture on) are for tests."""
     settings = settings or load_settings()
     configure_logging()
     metrics = Metrics()
-    loader = ModelLoader(settings, client=client, on_ready=metrics.model_loaded)
+    capture = None
+    if settings.capture_enabled or capture_sink is not None:
+        capture = Capture(
+            capture_sink or S3Sink(settings.capture_bucket, settings.capture_endpoint_url),
+            metrics,
+            buffer_max=settings.capture_buffer_max,
+            batch_size=settings.capture_batch_size,
+            flush_seconds=settings.capture_flush_seconds,
+            cpu_share=settings.capture_cpu_share,
+        )
+    metrics.capture_enabled.set(1 if capture else 0)
+
+    def on_ready(model) -> None:
+        metrics.model_loaded(model)
+        if capture:
+            capture.set_parser(model_parser(model))
+
+    loader = ModelLoader(settings, client=client, on_ready=on_ready)
     app_version = package_version("log-anomaly")
 
     @asynccontextmanager
@@ -150,9 +176,13 @@ def create_app(settings: Settings | None = None, client=None, start_loading: boo
             "%s %s (git %s) starting: serving %s v%s",
             APP_NAME, app_version, settings.git_sha, settings.model_name, settings.model_version,
         )  # fmt: skip
+        if capture:
+            capture.start()
         if start_loading:
             loader.start()
         yield
+        if capture:
+            capture.stop()
 
     app = FastAPI(
         title="Log anomaly detection API",
@@ -162,6 +192,7 @@ def create_app(settings: Settings | None = None, client=None, start_loading: boo
         redoc_url=None,
     )
     app.state.settings, app.state.loader, app.state.metrics = settings, loader, metrics
+    app.state.capture = capture
     app.add_middleware(BodySizeLimit, max_bytes=settings.max_body_bytes)
     app.add_middleware(RequestMetrics, metrics=metrics)  # outermost: counts the 413s too
 
@@ -199,6 +230,7 @@ def create_app(settings: Settings | None = None, client=None, start_loading: boo
     @app.post("/detect", response_model=DetectResponse)
     def detect(req: DetectRequest, response: Response, request: Request) -> DetectResponse:
         # a sync endpoint: FastAPI runs it in its thread pool, off the event loop
+        started = time.perf_counter()
         model = loader.model
         if not loader.ready or model is None:
             raise HTTPException(503, f"model not ready: {loader.reason}")
@@ -225,7 +257,16 @@ def create_app(settings: Settings | None = None, client=None, start_loading: boo
             )
             for g in req.groups
         ]
-        metrics.scored(model.version, req.source, [r.model_dump() for r in results])
+        rows_out = [r.model_dump() for r in results]
+        metrics.scored(model.version, req.source, rows_out)
+        if capture:
+            try:  # capture never fails a request: it only buffers, and counts what it drops
+                capture.offer(
+                    pending_items(request_id, req.source, model.version, req.groups, rows_out)
+                )
+            except Exception:
+                log.exception("capture: buffering failed")
+                metrics.capture_dropped.labels("buffer_failed").inc(len(rows_out))
         ts = datetime.now(UTC).isoformat(timespec="milliseconds")
         for r in results:  # never the raw lines
             predictions_log.info(
@@ -243,6 +284,7 @@ def create_app(settings: Settings | None = None, client=None, start_loading: boo
                     }
                 )
             )
+        metrics.detect_observed(model.version, len(req.groups), time.perf_counter() - started)
         response.headers[VERSION_HEADER] = model.version
         response.headers["X-Request-ID"] = request_id
         return DetectResponse(

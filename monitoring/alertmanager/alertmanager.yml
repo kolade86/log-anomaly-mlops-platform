@@ -1,0 +1,14 @@
+# Alertmanager: every alert goes to the monitor's webhook receiver, which logs
+# and counts each delivery (POST /alerts). No email or chat secrets yet.
+route:
+  receiver: monitor-webhook
+  group_by: [alertname, job, model_version, source]
+  group_wait: 10s
+  group_interval: 30s
+  repeat_interval: 4h
+
+receivers:
+  - name: monitor-webhook
+    webhook_configs:
+      - url: http://monitor:8080/alerts
+        send_resolved: true

@@ -1,7 +1,8 @@
 name: CI
 
-# Lint, unit tests, the DAG integrity test, the slim serving install, and the API
-# image (built and scanned with Trivy): no AWS credentials, no secrets.
+# Lint, unit tests, the DAG integrity test, the slim serving install, the API and
+# monitor images (built and scanned with Trivy), and the monitoring configuration
+# (Prometheus rules with their unit tests, Alertmanager): no AWS credentials, no secrets.
 on:
   pull_request:
     branches: [main]
@@ -138,3 +139,88 @@ jobs:
             -v "$HOME/.cache/trivy:/root/.cache/trivy" "$TRIVY_IMAGE" \
             image --scanners vuln --severity CRITICAL --ignore-unfixed --skip-db-update \
             --exit-code 1 log-anomaly/api:ci
+
+  monitoring-config:
+    name: Monitoring config (promtool, amtool)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PROMETHEUS_IMAGE: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+      ALERTMANAGER_IMAGE: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      # the Grafana dashboards (valid JSON, the provisioned datasource UID, known
+      # recording rules) are checked by tests/test_monitoring_config.py in `checks`
+      - name: promtool check config and check rules
+        run: |
+          docker run --rm --entrypoint promtool -v "$PWD/monitoring/prometheus:/p:ro" \
+            "$PROMETHEUS_IMAGE" check config /p/prometheus.yml
+          docker run --rm --entrypoint promtool -v "$PWD/monitoring/prometheus:/p:ro" \
+            "$PROMETHEUS_IMAGE" check rules /p/rules/thresholds.yml /p/rules/recording.yml \
+            /p/rules/alerts.yml
+
+      - name: promtool test rules (alert unit tests)
+        run: |
+          docker run --rm --entrypoint promtool -v "$PWD/monitoring/prometheus:/p:ro" \
+            -w /p/tests "$PROMETHEUS_IMAGE" test rules alerts_test.yml
+
+      - name: amtool check-config
+        run: |
+          docker run --rm --entrypoint amtool -v "$PWD/monitoring/alertmanager:/a:ro" \
+            "$ALERTMANAGER_IMAGE" check-config /a/alertmanager.yml
+
+  monitor-image:
+    name: Monitor image (tests, build, Trivy scan)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      # the monitor's tests, Evidently drift included, on the image's own
+      # dependencies (pandas 2: see requirements-monitor.txt)
+      - name: Monitor tests (the image's test stage)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/monitor/Dockerfile
+          target: test
+          cache-from: type=gha,scope=monitor
+          cache-to: type=gha,mode=max,scope=monitor
+
+      - name: Build the monitor image (layers cached between runs)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/monitor/Dockerfile
+          tags: log-anomaly/monitor:ci
+          load: true
+          cache-from: type=gha,scope=monitor
+
+      - name: The monitor imports, as its non-root user, on a read-only filesystem
+        run: |
+          docker run --rm --read-only --tmpfs /tmp log-anomaly/monitor:ci \
+            python -c "import evidently, log_anomaly.monitoring.app; print('ok')"
+          docker image ls log-anomaly/monitor:ci
+
+      - name: Trivy, report HIGH and CRITICAL
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$HOME/.cache/trivy:/root/.cache/trivy" "$TRIVY_IMAGE" \
+            image --scanners vuln --severity HIGH,CRITICAL --exit-code 0 log-anomaly/monitor:ci
+
+      - name: Trivy, fail on CRITICAL with a fix available
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$HOME/.cache/trivy:/root/.cache/trivy" "$TRIVY_IMAGE" \
+            image --scanners vuln --severity CRITICAL --ignore-unfixed --skip-db-update \
+            --exit-code 1 log-anomaly/monitor:ci

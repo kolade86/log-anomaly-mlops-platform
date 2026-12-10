@@ -20,7 +20,8 @@ Two fixes found in stage 6 (`../2026-12-10-stage6-api/08-found-train-dry-run.txt
    versions, and logs a warning when it uses it.
 
 Both runs used the branch `fix/pipeline-run-or-skip`, with the Airflow image
-rebuilt from it. The run on `main` comes after the merge.
+rebuilt from it. Check 9 is the same trigger on `main`, after the merge
+(added on the stage 7 branch, so `main` is never committed to directly).
 
 ## Checks
 
@@ -34,6 +35,7 @@ rebuilt from it. The run on `main` comes after the merge.
 | 6 | Pin set back: `MODEL_VERSION=6` | `/info` shows v6 | ready, `/info` **v6**, run `a6b3d7fe`, no warning (v6 was trained on Linux) |
 | 7 | 200 held-out blocks through the API, on v1, v7 and v6 | identical scores (same data and params) | **200 of 200 identical scores and `is_anomaly`** for v7 vs v6 and v7 vs v1 (max abs diff 0.0) (`05-replay-parity.txt`) |
 | 8 | Registry | v7 challenger, v6 champion, nothing promoted | aliases `{'challenger': '7', 'champion': '6'}` (`06-registry.txt`) |
+| 9 | `force_train=false` on **`main`** after the merge (`7e89234`, PR #8), DAG run `m1-main-no-force` | all four stages skip, no new model | **success in 24.4 s**, 1 try per task: split, parse, features and train "up to date, skipped (nothing downloaded)"; "no new model: the train stage was up to date". Before the fix, the same trigger on main failed at train after 3 tries (`../2026-12-10-stage6-api/08-found-train-dry-run.txt`) (`07-run-m1-main-no-force.txt`) |
 
 ## Notes
 

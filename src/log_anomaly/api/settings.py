@@ -31,6 +31,17 @@ class Settings(BaseSettings):
     load_attempts: int = Field(5, gt=0)
     load_retry_seconds: float = Field(5.0, ge=0)
 
+    # prediction capture to the object store (see capture.py); credentials come
+    # from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY, like any boto3 client
+    capture_enabled: bool = False
+    capture_bucket: str = "capture"
+    capture_endpoint_url: str | None = None  # e.g. http://objectstore:8333
+    capture_buffer_max: int = Field(20_000, gt=0)  # scored groups waiting, at most
+    capture_batch_size: int = Field(500, gt=0)  # records per write, at most
+    capture_flush_seconds: float = Field(10.0, gt=0)
+    # the most CPU capture's feature parsing takes (it shares the GIL with requests)
+    capture_cpu_share: float = Field(0.25, gt=0, le=1)
+
     # where the model is downloaded (a temporary folder below it, removed on exit)
     model_download_dir: str | None = None
     # baked into the image at build time

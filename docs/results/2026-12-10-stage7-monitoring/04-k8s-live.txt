@@ -1,0 +1,61 @@
+# Scenario 4: k8s_live synthetic traffic (SIMULATION) leaves drift and quality untouched
+
+Run between 21:27:40 and 21:29:50, when no hdfs_replay record entered or left the
+15-minute window, so any change in the hdfs_replay numbers could only come from k8s_live.
+Values read from the monitor's /metrics, one monitor cycle before and one after.
+
+before: cycle at 21:28:23
+send k8s_live start 21:28:23
+SIMULATION: 2000 synthetic k8s_live lines in 100 time-window groups
+replay of synthetic k8s lines to http://127.0.0.1:8000/detect (source=k8s_live)
+  blocks read      100 (skipped 0; read in 0.0 s)
+  blocks scored    100 in 2 requests, 0 failed
+  model versions   {'6': 2}
+  duration         0.2 s (440 blocks/s, 8800 lines/s)
+  latency/request  p50 27 ms, p95 52 ms, p99 52 ms (max 52 ms; 50 blocks, ~1000 lines per request)
+  lines            2000, unknown 2000 (100.000%)
+  live quality     n/a: k8s_live is unlabelled (it measures only the integration)
+  results          .replay\s4-k8s.csv
+
+send k8s_live end 21:28:23
+after: cycle at 21:29:27
+
+metric                                                           before        after  same
+drift_groups{model_version="6"}                                   25000        25000  yes
+drift_share{model_version="6"}                                 0.130435     0.130435  yes
+drifted_features{model_version="6"}                                   6            6  yes
+live_f1_ratio{model_version="6"}                                1.05553      1.05553  yes
+live_f1{model_version="6"}                                     0.566002     0.566002  yes
+live_fpr{model_version="6"}                                 4.12439e-05  4.12439e-05  yes
+live_groups{model_version="6"}                                    25000        25000  yes
+live_precision{model_version="6"}                              0.996656     0.996656  yes
+live_recall{model_version="6"}                                 0.395225     0.395225  yes
+unknown_line_rate{source="hdfs_replay"}                               0            0  yes
+window_groups{source="hdfs_replay"}                               25000        25000  yes
+window_groups{source="k8s_live"}                                      0          100  CHANGED
+unknown_line_rate{source="k8s_live"}                                  -            1  new
+
+### Prometheus: the K8s live row's series, and no alert
+
+# Prometheus instant queries at 2026-12-10 21:29:37 UTC
+## data
+log_anomaly:unknown_line_rate:ratio_rate5m{source="hdfs_replay"} = nan
+log_anomaly:unknown_line_rate:ratio_rate5m{source="k8s_live"} = nan
+log_anomaly_monitor_unknown_line_rate{job="monitor", source="hdfs_replay"} = 0
+log_anomaly_monitor_unknown_line_rate{job="monitor", source="k8s_live"} = 1
+log_anomaly_monitor_window_groups{job="monitor", source="hdfs_replay"} = 2.5e+04
+log_anomaly_monitor_window_groups{job="monitor", source="k8s_live"} = 100
+log_anomaly_monitor_window_lines{job="monitor", source="hdfs_replay"} = 4.772e+05
+log_anomaly_monitor_window_lines{job="monitor", source="k8s_live"} = 2000
+log_anomaly_monitor_empty_groups{job="monitor", source="hdfs_replay"} = 0
+log_anomaly_monitor_empty_groups{job="monitor", source="k8s_live"} = 0
+log_anomaly_monitor_oversized_groups{job="monitor", source="hdfs_replay"} = 0
+log_anomaly_monitor_oversized_groups{job="monitor", source="k8s_live"} = 0
+log_anomaly_monitor_missing_features_groups{job="monitor", source="hdfs_replay"} = 0
+log_anomaly_monitor_missing_features_groups{job="monitor", source="k8s_live"} = 0
+## alerts
+ALERTS  -> (no data)
+
+### after the counter fix (API rebuilt at 21:33): the API-side unknown-line rate by source
+
+{"status":"success","data":{"resultType":"vector","result":[{"metric":{"__name__":"log_anomaly:unknown_line_rate:ratio_rate5m","source":"hdfs_replay"},"value":[1796938479.946,"NaN"]},{"metric":{"__name__":"log_anomaly:unknown_line_rate:ratio_rate5m","source":"k8s_live"},"value":[1796938479.946,"1"]}]}}

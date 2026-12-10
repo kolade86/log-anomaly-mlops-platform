@@ -1,0 +1,89 @@
+# Scenario 2: per version, 5,000 blocks each to v6 (8000) and v7 (8001, --profile compare)
+
+s2 start 21:06:22
+s2 end 21:07:18
+
+### v6 replay
+
+replay of heldout.log to http://127.0.0.1:8000/detect (source=hdfs_replay)
+  blocks read      5000 (skipped 10000; read in 3.4 s)
+  blocks scored    5000 in 100 requests, 0 failed
+  model versions   {'6': 100}
+  duration         49.5 s (101 blocks/s, 1678 lines/s)
+  latency/request  p50 41 ms, p95 57 ms, p99 66 ms (max 92 ms; 50 blocks, ~831 lines per request)
+  lines            83118, unknown 4 (0.005%)
+  live quality     5000 labelled blocks, 181 anomalies: precision 0.8108, recall 0.3315, F1 0.4706, FPR 0.2905%  (tp 60, fp 14, fn 121, tn 4805)
+  results          .replay\s2-v6.csv
+
+### v7 replay (same blocks)
+
+replay of heldout.log to http://127.0.0.1:8001/detect (source=hdfs_replay)
+  blocks read      5000 (skipped 10000; read in 3.4 s)
+  blocks scored    5000 in 100 requests, 0 failed
+  model versions   {'7': 100}
+  duration         49.6 s (101 blocks/s, 1677 lines/s)
+  latency/request  p50 40 ms, p95 61 ms, p99 83 ms (max 108 ms; 50 blocks, ~831 lines per request)
+  lines            83118, unknown 4 (0.005%)
+  live quality     5000 labelled blocks, 181 anomalies: precision 0.8108, recall 0.3315, F1 0.4706, FPR 0.2905%  (tp 60, fp 14, fn 121, tn 4805)
+  results          .replay\s2-v7.csv
+
+### Prometheus, both versions side by side
+
+# Prometheus instant queries at 2026-12-10 21:08:07 UTC
+## live
+log_anomaly_monitor_live_f1{job="monitor", model_version="6"} = 0.6358
+log_anomaly_monitor_live_f1{job="monitor", model_version="7"} = 0.4706
+log_anomaly_monitor_benchmark_f1{job="monitor", model_version="6"} = 0.5362
+log_anomaly_monitor_benchmark_f1{job="monitor", model_version="7"} = 0.5362
+log_anomaly_monitor_live_f1_ratio{job="monitor", model_version="6"} = 1.186
+log_anomaly_monitor_live_f1_ratio{job="monitor", model_version="7"} = 0.8776
+log_anomaly_monitor_live_precision{job="monitor", model_version="6"} = 0.6615
+log_anomaly_monitor_live_precision{job="monitor", model_version="7"} = 0.8108
+log_anomaly_monitor_live_recall{job="monitor", model_version="6"} = 0.6121
+log_anomaly_monitor_live_recall{job="monitor", model_version="7"} = 0.3315
+log_anomaly_monitor_live_fpr{job="monitor", model_version="6"} = 0.007439
+log_anomaly_monitor_live_fpr{job="monitor", model_version="7"} = 0.002905
+log_anomaly_monitor_live_groups{job="monitor", model_version="6"} = 1.5e+04
+log_anomaly_monitor_live_groups{job="monitor", model_version="7"} = 5000
+log_anomaly_monitor_live_anomalies{job="monitor", model_version="6"} = 348
+log_anomaly_monitor_live_anomalies{job="monitor", model_version="7"} = 181
+log_anomaly_monitor_live_quality_sufficient_data{job="monitor", model_version="6"} = 1
+log_anomaly_monitor_live_quality_sufficient_data{job="monitor", model_version="7"} = 1
+## drift
+log_anomaly_monitor_drift_share{job="monitor", model_version="6"} = 0.1522
+log_anomaly_monitor_drift_share{job="monitor", model_version="7"} = 0.1304
+log_anomaly_monitor_drifted_features{job="monitor", model_version="6"} = 7
+log_anomaly_monitor_drifted_features{job="monitor", model_version="7"} = 6
+log_anomaly_monitor_drift_groups{job="monitor", model_version="6"} = 1.5e+04
+log_anomaly_monitor_drift_groups{job="monitor", model_version="7"} = 5000
+log_anomaly_monitor_drift_sufficient_data{job="monitor", model_version="6"} = 1
+log_anomaly_monitor_drift_sufficient_data{job="monitor", model_version="7"} = 1
+topk(5, log_anomaly_monitor_feature_drift_score){feature="E5", job="monitor", model_version="6"} = 2.917
+topk(5, log_anomaly_monitor_feature_drift_score){feature="E6", job="monitor", model_version="6"} = 2.908
+topk(5, log_anomaly_monitor_feature_drift_score){feature="E7", job="monitor", model_version="6"} = 5.817
+topk(5, log_anomaly_monitor_feature_drift_score){feature="E8", job="monitor", model_version="6"} = 2.874
+topk(5, log_anomaly_monitor_feature_drift_score){feature="E8", job="monitor", model_version="7"} = 2.874
+## service
+log_anomaly:detect_requests:rate5m{model_version="6"} = 1.053
+log_anomaly:detect_requests:rate5m{model_version="7"} = 0.3449
+log_anomaly:detect_errors:ratio_rate5m{model_version="6"} = 0
+log_anomaly:detect_errors:ratio_rate5m{model_version="7"} = 0
+log_anomaly:detect_latency_seconds:p50_5m{model_version="6"} = 0.03772
+log_anomaly:detect_latency_seconds:p50_5m{model_version="7"} = 0.03765
+log_anomaly:detect_latency_seconds:p95_5m{model_version="6"} = 0.04939
+log_anomaly:detect_latency_seconds:p95_5m{model_version="7"} = 0.04903
+log_anomaly:detect_latency_seconds:p99_5m{model_version="6"} = 0.08125
+log_anomaly:detect_latency_seconds:p99_5m{model_version="7"} = 0.0575
+log_anomaly:detect_latency_seconds_le50:p95_5m{model_version="6"} = 0.04939
+log_anomaly:detect_latency_seconds_le50:p95_5m{model_version="7"} = 0.04903
+log_anomaly:anomaly_rate:ratio_rate5m{model_version="6", source="hdfs_replay"} = 0.02147
+log_anomaly:anomaly_rate:ratio_rate5m{model_version="7", source="hdfs_replay"} = 0.01286
+log_anomaly_ready{job="api"} = 1
+log_anomaly_ready{job="api-compare"} = 1
+up{job="alertmanager"} = 1
+up{job="api"} = 1
+up{job="api-compare"} = 1
+up{job="monitor"} = 1
+up{job="prometheus"} = 1
+## alerts
+ALERTS  -> (no data)

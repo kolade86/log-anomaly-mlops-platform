@@ -51,3 +51,55 @@ def test_quality_against_labels():
     assert (q["tp"], q["fp"], q["fn"], q["tn"]) == (1, 1, 1, 1)
     assert q["precision"] == q["recall"] == q["f1"] == q["fpr"] == 0.5
     assert q["labelled_blocks"] == 4
+
+
+# incident simulations
+
+
+def test_only_anomalies_keeps_just_the_chosen_blocks(tmp_path):
+    path = tmp_path / "heldout.log"
+    path.write_text("\n".join(LOG) + "\n")
+    blocks = replay.read_blocks(path, 5, keep={"blk_3"}.__contains__)
+    assert list(blocks) == ["blk_3"] and len(blocks["blk_3"]) == 2
+
+
+def test_corrupt_turns_a_share_of_lines_into_unknown_forms(fitted_parser):
+    from log_anomaly.features.counts import featurize
+
+    blocks = {f"blk_{i}": [line.replace("blk_1", f"blk_{i}") for line in (LOG[0], LOG[4])] * 50
+              for i in range(10)}  # fmt: skip
+    original = {b: list(lines) for b, lines in blocks.items()}
+    changed = replay.corrupt(blocks, 0.3, seed=1)
+    total = sum(map(len, blocks.values()))
+    assert 0.25 < changed / total < 0.35
+    for b, lines in blocks.items():
+        assert len(lines) == len(original[b])  # same lines per block, still that block's
+        for new, old in zip(lines, original[b], strict=True):
+            if new != old:
+                assert "SIMULATED-" in new and new.endswith(b)
+                assert new.split(": ", 1)[0] == old.split(": ", 1)[0]  # header kept
+    lines = [line for lines in blocks.values() for line in lines]
+    features = featurize(lines, fitted_parser.parser)
+    assert features["unknown"].sum() >= changed  # the parser knows none of them
+    assert replay.corrupt({k: list(v) for k, v in original.items()}, 0.3, seed=1) == changed
+
+
+def test_synthetic_k8s_lines_come_in_time_window_groups():
+    start = replay.datetime(2026, 12, 10, 12, 0, tzinfo=replay.UTC)
+    groups = replay.synthetic_k8s(50, per_window=20, seed=0, start=start)
+    assert list(groups) == ["k8s-window-20261210T1200", "k8s-window-20261210T1201",
+                            "k8s-window-20261210T1202"]  # fmt: skip
+    assert [len(v) for v in groups.values()] == [20, 20, 10]
+    assert all(" SIMULATED " in line for v in groups.values() for line in v)
+
+
+def test_the_port_option_targets_another_api():
+    assert replay.with_port("http://127.0.0.1:8000", 8001) == "http://127.0.0.1:8001"
+    assert replay.with_port("http://127.0.0.1:8000", None) == "http://127.0.0.1:8000"
+
+
+def test_synthetic_needs_k8s_live():
+    import pytest
+
+    with pytest.raises(SystemExit):
+        replay.main(["--synthetic", "10"])
