@@ -10,7 +10,9 @@ A trained run becomes a registered version only if all four pass:
    metrics can be compared, otherwise the caller re-scores (see
    `log_anomaly.registry.register`).
 3. **reproducibility:** the run was trained from a committed tree
-   (`git_dirty` is "false" and `git_sha` is known).
+   (`git_dirty` is "false" and `git_sha` is known). The one exception is a
+   changed `dvc.lock` alone (`git_changes` == ["dvc.lock"]): the Airflow
+   pipeline hands dvc.lock from task to task, and its data hashes are tags.
 4. **lineage:** every tag needed to trace the model back to its code, data and
    parser is present.
 
@@ -21,6 +23,7 @@ exactly at a threshold passes (with a 1e-9 tolerance for float rounding).
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 
@@ -36,6 +39,8 @@ REQUIRED_TAGS = (
     "threshold",
 )
 MISSING = (None, "", "unknown")
+# Uncommitted changes the reproducibility gate accepts (see reproducibility_gate)
+IGNORED_CHANGES = ("dvc.lock",)
 
 
 @dataclass(frozen=True)
@@ -148,21 +153,49 @@ def champion_gate(score: ChampionScore | None, settings: GateSettings) -> GateRe
 
 
 def reproducibility_gate(tags: Mapping[str, str]) -> GateResult:
+    """Refuses runs trained from uncommitted changes, except a changed dvc.lock alone.
+
+    In the Airflow pipeline each task writes the previous task's dvc.lock into
+    its fresh clone (the hand-off between stages), so dvc.lock differs from the
+    commit. Its data hashes are already tags on the run, so that change loses no
+    lineage. Any other change, code included, still fails.
+    """
     sha, dirty = tags.get("git_sha"), tags.get("git_dirty")
-    details = {"git_sha": sha, "git_dirty": dirty}
+    changes = _changes(tags.get("git_changes"))
+    details = {"git_sha": sha, "git_dirty": dirty, "git_changes": changes}
     if sha in MISSING:
         return GateResult(
             "reproducibility", False, "the run has no git commit (git_sha is missing)", details
         )
-    if dirty != "false":
+    if dirty == "false":
+        return GateResult("reproducibility", True, f"trained from clean commit {sha[:7]}", details)
+    if dirty == "true" and changes and all(c in IGNORED_CHANGES for c in changes):
         return GateResult(
             "reproducibility",
-            False,
-            f"the run was trained from uncommitted changes (git_dirty={dirty}) on commit "
-            f"{sha[:7]}: commit, then retrain",
+            True,
+            f"trained from commit {sha[:7]}; the only change is {', '.join(changes)} "
+            "(the pipeline hand-off; its data hashes are in the tags)",
             details,
         )
-    return GateResult("reproducibility", True, f"trained from clean commit {sha[:7]}", details)
+    listed = f": {', '.join(c for c in changes if c not in IGNORED_CHANGES)}" if changes else ""
+    return GateResult(
+        "reproducibility",
+        False,
+        f"the run was trained from uncommitted changes (git_dirty={dirty}{listed}) on commit "
+        f"{sha[:7]}: commit, then retrain",
+        details,
+    )
+
+
+def _changes(raw: str | None) -> list[str] | None:
+    """The `git_changes` tag (a JSON list), or None when missing or unreadable."""
+    if raw in MISSING:
+        return None
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        return None
+    return [str(v) for v in value] if isinstance(value, list) else None
 
 
 def lineage_gate(tags: Mapping[str, str]) -> GateResult:

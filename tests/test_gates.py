@@ -163,3 +163,34 @@ def test_report_lists_every_gate():
         {"heldout_f1": 0.6, "heldout_fpr": 0.001}, {**TAGS, "git_dirty": "true"}, None, SETTINGS
     )
     assert report("run1", dirty, SETTINGS)["result"] == "fail"
+
+
+# reproducibility: dvc.lock alone is the pipeline hand-off (stage 5)
+
+
+def test_a_changed_dvc_lock_alone_passes():
+    tags = {**TAGS, "git_dirty": "true", "git_changes": '["dvc.lock"]'}
+    r = reproducibility_gate(tags)
+    assert r.passed and "the only change is dvc.lock" in r.reason
+    assert r.details["git_changes"] == ["dvc.lock"]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        '["dvc.lock", "src/log_anomaly/training/evaluate.py"]',  # a code change too
+        '["src/log_anomaly/training/evaluate.py"]',
+        '["params.yaml"]',
+        '["dvc.lock", "f1.py", "... and 20 more"]',  # truncated
+    ],
+)
+def test_any_other_change_still_fails(changes):
+    r = reproducibility_gate({**TAGS, "git_dirty": "true", "git_changes": changes})
+    assert not r.passed and "uncommitted changes" in r.reason
+    assert "dvc.lock" not in r.reason.split("(git_dirty=true")[1]  # lists only the others
+
+
+@pytest.mark.parametrize("changes", [None, "unknown", "not json", '{"a": 1}', "[]"])
+def test_dirty_without_a_readable_list_of_changes_fails(changes):
+    r = reproducibility_gate({**TAGS, "git_dirty": "true", "git_changes": changes})
+    assert not r.passed

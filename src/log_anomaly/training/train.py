@@ -157,6 +157,21 @@ def _git(*args: str) -> str | None:
         return None
 
 
+MAX_CHANGES = 20  # listed in the `git_changes` tag; more means "truncated"
+
+
+def changed_paths(porcelain: str) -> list[str]:
+    """Paths from `git status --porcelain` (v1), relative to the repo root."""
+    paths = []
+    for line in porcelain.splitlines():
+        if len(line) > 3:
+            path = line[3:].split(" -> ")[-1]  # a rename lists "old -> new"
+            paths.append(path.strip('"'))
+    if len(paths) > MAX_CHANGES:
+        paths = [*paths[: MAX_CHANGES - 1], f"... and {len(paths) - MAX_CHANGES + 1} more"]
+    return paths
+
+
 def lineage(lock_path: Path, parser: Parser) -> dict:
     """Tags tying a run to its code, data and parser."""
     lock = yaml.safe_load(lock_path.read_text(encoding="utf-8"))["stages"]
@@ -165,9 +180,13 @@ def lineage(lock_path: Path, parser: Parser) -> dict:
         return next(o["md5"] for o in lock[stage]["outs"] if o["path"] == path)
 
     status = _git("status", "--porcelain")
+    changes = None if status is None else changed_paths(status)
     return {
         "git_sha": _git("rev-parse", "HEAD") or "unknown",
-        "git_dirty": "unknown" if status is None else str(bool(status)).lower(),
+        "git_dirty": "unknown" if changes is None else str(bool(changes)).lower(),
+        # which paths: the reproducibility gate accepts a run whose only change is
+        # dvc.lock (the Airflow pipeline's hand-off between stages)
+        "git_changes": "unknown" if changes is None else json.dumps(changes[:MAX_CHANGES]),
         "dvc_md5_features_train": out_md5("features", "data/features/train.parquet"),
         "dvc_md5_features_heldout": out_md5("features", "data/features/heldout.parquet"),
         "dvc_md5_parser": out_md5("parse", "artifacts/parser"),

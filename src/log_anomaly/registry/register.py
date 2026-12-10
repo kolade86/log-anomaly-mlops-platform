@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
 from collections.abc import Callable
 from functools import partial
@@ -191,7 +192,11 @@ def _check_run(client, run_id: str):
 
 def _version_tags(run, results: list[GateResult]) -> dict:
     tags = run.data.tags
-    out = {k: tags[k] for k in (*REQUIRED_TAGS, "git_dirty") if tags.get(k) not in MISSING}
+    out = {
+        k: tags[k]
+        for k in (*REQUIRED_TAGS, "git_dirty", "git_changes")
+        if tags.get(k) not in MISSING
+    }
     out["run_id"] = run.info.run_id
     out.update({f"gate_{r.gate}": r.status for r in results})
     out["gate_result"] = "pass"
@@ -217,14 +222,28 @@ def _description(run, results: list[GateResult]) -> str:
 
 
 def register(
-    client, run_id: str, settings: GateSettings, rescore: Rescorer, current_md5: str, out=print
+    client,
+    run_id: str,
+    settings: GateSettings,
+    rescore: Rescorer,
+    current_md5: str,
+    out=print,
+    record: dict | None = None,
 ) -> int:
-    """Gate, then register. Returns the exit code (0 registered or already, 1 gates failed)."""
+    """Gate, then register. Returns the exit code (0 registered or already, 1 gates failed).
+
+    If `record` is given, it receives the outcome for machines: "outcome"
+    ("registered", "already registered" or "rejected"), "version", and the
+    failing gates' reasons.
+    """
     import mlflow
 
+    record = {} if record is None else record
+    record.update(run_id=run_id, version=None, reasons=[])
     existing = version_for_run(client, run_id)
     if existing is not None:
         out(f"run {run_id} is already registered as {MODEL_NAME} v{existing.version}: no change")
+        record.update(outcome="already registered", version=str(existing.version))
         return 0
     run = _check_run(client, run_id)
     results = evaluate_run(client, run, settings, rescore, current_md5)
@@ -240,6 +259,9 @@ def register(
     if rep["result"] != "pass":
         failed = [r.gate for r in results if not r.passed]
         out(f"NOT registered: failed {', '.join(failed)} (gate report: {REPORT_PATH})")
+        record.update(
+            outcome="rejected", reasons=[f"{r.gate}: {r.reason}" for r in results if not r.passed]
+        )
         return 1
 
     if not client.search_registered_models(f"name = '{MODEL_NAME}'"):
@@ -254,6 +276,7 @@ def register(
         f"registered {MODEL_NAME} v{mv.version}, alias {CHALLENGER}"
         f" (champion: {f'v{champion.version}' if champion else 'none'})"
     )
+    record.update(outcome="registered", version=str(mv.version))
     return 0
 
 
@@ -266,6 +289,14 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--lock", type=Path, default=Path("dvc.lock"))
     ap.add_argument("--heldout-lines", type=Path, default=Path("data/splits/heldout.log"))
     ap.add_argument("--blocks", type=Path, default=Path("data/splits/blocks.csv"))
+    ap.add_argument(
+        "--outcome-file", type=Path, help="write the outcome as JSON here (for the Airflow DAG)"
+    )
+    ap.add_argument(
+        "--pull-missing",
+        action="store_true",
+        help="if a re-score needs the held-out lines or blocks.csv and they're missing, pull them",
+    )
     args = ap.parse_args(argv)
 
     for stream in (sys.stdout, sys.stderr):
@@ -281,13 +312,31 @@ def main(argv: list[str] | None = None) -> None:
     client = MlflowClient()
     settings = GateSettings.from_params(yaml.safe_load(args.params.read_text(encoding="utf-8")))
     rescore = partial(rescore_f1, lines_path=args.heldout_lines, blocks_csv=args.blocks)
+    if args.pull_missing:
+        rescore = _pulling(rescore, [args.heldout_lines, args.blocks])
+    record: dict = {}
     try:
         run_id = args.run_id or latest_train_run(client)
-        code = register(client, run_id, settings, rescore, heldout_md5(args.lock))
+        code = register(client, run_id, settings, rescore, heldout_md5(args.lock), record=record)
     except RegistrationError as e:
         print(f"error: {e}", file=sys.stderr)
         code = 2
+        record.update(outcome="error", error=str(e))
+    if args.outcome_file:
+        args.outcome_file.write_text(json.dumps(record) + "\n", encoding="utf-8", newline="\n")
     sys.exit(code)
+
+
+def _pulling(rescore: Rescorer, paths: list[Path]) -> Rescorer:
+    """Wrap a rescorer so missing DVC-tracked inputs are pulled first (only if a re-score runs)."""
+
+    def wrapped(model_uri: str, threshold: float) -> float:
+        missing = [str(p) for p in paths if not p.exists()]
+        if missing:
+            subprocess.run(["dvc", "pull", *missing], check=True)
+        return rescore(model_uri, threshold)
+
+    return wrapped
 
 
 if __name__ == "__main__":
