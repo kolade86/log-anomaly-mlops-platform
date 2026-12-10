@@ -249,13 +249,17 @@ class Workspace:
 
 
 @contextmanager
-def workspace(settings: Settings, ref: str, label: str) -> Iterator[Workspace]:
-    """A checked-out workspace that is always deleted afterwards."""
+def workspace(settings: Settings, ref: str, label: str, attempts: int = 1) -> Iterator[Workspace]:
+    """A checked-out workspace that is always deleted afterwards.
+
+    `attempts` > 1 retries the clone in process: only for the register task,
+    which Airflow never retries. The other tasks rely on Airflow's retries.
+    """
     settings.workspace_root.mkdir(parents=True, exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix=f"{label}-", dir=settings.workspace_root))
     try:
         ws = Workspace(root, settings)
-        retry_call(lambda: ws.checkout(ref))
+        retry_call(lambda: ws.checkout(ref), attempts)
         yield ws
     finally:
         remove_tree(root)
@@ -304,11 +308,11 @@ def run_stage(settings: Settings, git_sha: str, stage: str, lock: str, force: bo
             dvc_files = {str(p.relative_to(ws.root).as_posix()) for p in ws.root.rglob("*.dvc")}
             deps = stage_data_deps(dvc_yaml, stage, dvc_files)
             if deps:
-                retry_call(lambda: ws.dvc("pull", *deps))
+                ws.dvc("pull", *deps)  # transient: Airflow retries the task
             output = ws.dvc("repro", "--single-item", stage, *flags, code=True)
             if stage_status(output, stage) != "ran":
                 raise PipelineError(f"stage {stage} was expected to run but DVC skipped it")
-            retry_call(lambda: ws.dvc("push", stage))
+            ws.dvc("push", stage)
             result.update(status="ran", lock=ws.lock())
             if stage == "train":
                 result["run_id"] = capture_run_id(output)
@@ -328,12 +332,13 @@ def register(
 ) -> dict:
     """Gate and register this DAG run's training run, then tag it with the pipeline facts.
 
-    The gates run once (no retry); only the clone and the MLflow tagging retry.
+    Airflow never retries this task, so the gates run once; only the clone and
+    the MLflow tagging (transient, and safe to repeat) retry, in process.
     """
     if train["status"] != "ran":
         return asdict(Outcome("up to date", "no new model: the train stage was up to date"))
     run_id = train["run_id"]
-    with workspace(settings, git_sha, "register") as ws:
+    with workspace(settings, git_sha, "register", attempts=3) as ws:
         ws.write_lock(train["lock"])
         outcome_file = ws.root.parent / f"{ws.root.name}-outcome.json"
         try:

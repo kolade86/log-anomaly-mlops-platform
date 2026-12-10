@@ -14,9 +14,9 @@
 - A gate rejection is an outcome, not a failure: `register` succeeds for
   registered, rejected and already registered.
 - Retries (2, exponential backoff) only on the tasks whose failures are
-  transient (clone, DVC pull/push, MLflow). `register` (the gates) and
-  `summary` never retry; `register` retries only its own clone and MLflow
-  tagging, in process.
+  transient (clone, DVC pull/push, MLflow), and only at the Airflow level (one
+  retry layer). `register` (the gates) and `summary` are never retried;
+  `register` retries only its own clone and MLflow tagging, in process.
 
 All the logic is in log_anomaly.orchestration.pipeline (plain Python, tested in
 CI); this file only wires it into Airflow. Settings come from the Airflow

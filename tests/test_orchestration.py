@@ -270,12 +270,25 @@ def test_the_workspace_is_deleted_when_a_step_fails(tmp_path, repo):
     assert list(s.workspace_root.iterdir()) == []
 
 
-def test_a_clone_failure_is_reported(tmp_path, monkeypatch):
-    monkeypatch.setattr(pipeline.time, "sleep", lambda _: None)  # the clone retries
+def test_a_clone_failure_is_reported_once_for_airflow_to_retry(tmp_path, monkeypatch):
+    fetches = []
+    real_run = Workspace.run
+
+    def counting_run(self, cmd, code=False, check=True):
+        if cmd[:2] == ["git", "fetch"]:
+            fetches.append(1)
+        return real_run(self, cmd, code, check)
+
+    monkeypatch.setattr(Workspace, "run", counting_run)
+    monkeypatch.setattr(pipeline.time, "sleep", lambda _: None)
     s = settings(tmp_path, (tmp_path / "missing").as_uri())
     with pytest.raises(PipelineError, match="git fetch failed"):
         pipeline.resolve_ref(s, "main", False)
+    assert len(fetches) == 1  # one retry layer: Airflow's
     assert list(s.workspace_root.iterdir()) == []
+    with pytest.raises(PipelineError), pipeline.workspace(s, "main", "register", attempts=3):
+        pass
+    assert len(fetches) == 4  # the register task (never retried by Airflow) retries in process
 
 
 # git status -> changed paths (for the reproducibility gate)
