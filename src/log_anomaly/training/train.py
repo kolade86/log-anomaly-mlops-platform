@@ -172,6 +172,21 @@ def changed_paths(porcelain: str) -> list[str]:
     return paths
 
 
+# set by the Airflow pipeline (log_anomaly.orchestration.pipeline.RUN_TAGS_ENV)
+RUN_TAGS_ENV = "LOG_ANOMALY_RUN_TAGS"
+PIPELINE_TAGS = ("pipeline_key", "airflow_dag_run_id", "git_ref")
+
+
+def pipeline_tags(environ=None) -> dict:
+    """The pipeline's tags for this run (from RUN_TAGS_ENV, JSON), so idempotency
+    and lineage don't depend on a step after training."""
+    raw = (os.environ if environ is None else environ).get(RUN_TAGS_ENV)
+    if not raw:
+        return {}
+    given = json.loads(raw)
+    return {name: str(given[name]) for name in PIPELINE_TAGS if given.get(name)}
+
+
 def lineage(lock_path: Path, parser: Parser) -> dict:
     """Tags tying a run to its code, data and parser."""
     lock = yaml.safe_load(lock_path.read_text(encoding="utf-8"))["stages"]
@@ -219,7 +234,11 @@ def log_run(
 
     metrics = result.metrics
     mlflow.set_experiment(EXPERIMENT)
-    with mlflow.start_run(run_name=run_name) as run, tempfile.TemporaryDirectory() as tmp:
+    # tags go on at creation, so even a run whose logging later fails carries them
+    with (
+        mlflow.start_run(run_name=run_name, tags=tags) as run,
+        tempfile.TemporaryDirectory() as tmp,
+    ):
         tmp = Path(tmp)
         mlflow.log_params({f"train.{k}": v for k, v in metrics["params"].items()})
         mlflow.log_params(
@@ -232,7 +251,6 @@ def log_run(
         columns = list(to_x(data.fit).columns)
         mlflow.set_tags(
             {
-                **tags,
                 "threshold": repr(result.threshold),
                 "feature_columns": ",".join(columns),
                 "feature_columns_sha256": metrics["feature_columns_sha256"],
@@ -317,7 +335,7 @@ def main(argv: list[str] | None = None) -> None:
 
     run_id = None
     if os.environ.get("MLFLOW_TRACKING_URI"):
-        tags = {**lineage(args.lock, parser), "run_kind": "train"}
+        tags = {**lineage(args.lock, parser), **pipeline_tags(), "run_kind": "train"}
         if overrides:
             tags["train_overrides"] = json.dumps(overrides, sort_keys=True)
         run_id = log_run(

@@ -46,6 +46,8 @@ DVC_REMOTE = "objectstore"
 RUN_ID_RE = re.compile(r"MLflow run ([0-9a-f]{32}) in experiment")
 # pipeline outcomes that mean "this key is done": check_already_done skips them
 PROCESSED = ("registered", "rejected", "already registered")
+# the environment variable train.py reads its pipeline tags from (JSON)
+RUN_TAGS_ENV = "LOG_ANOMALY_RUN_TAGS"
 
 
 class PipelineError(RuntimeError):
@@ -210,9 +212,11 @@ class Workspace:
         self.settings = settings
         self.sha: str | None = None
 
-    def run(self, cmd: list[str], code: bool = False, check: bool = True):
+    def run(
+        self, cmd: list[str], code: bool = False, check: bool = True, extra_env: dict | None = None
+    ):
         """Run a command in the workspace; `code` puts the clone's src/ on PYTHONPATH."""
-        env = self.settings.env(self.root / "src" if code else None)
+        env = {**self.settings.env(self.root / "src" if code else None), **(extra_env or {})}
         start = time.perf_counter()
         proc = subprocess.run(cmd, cwd=self.root, env=env, capture_output=True, text=True)
         output = proc.stdout + proc.stderr
@@ -234,8 +238,9 @@ class Workspace:
         self.dvc("remote", "modify", "--local", DVC_REMOTE, "endpointurl", endpoint)
         return self.sha
 
-    def dvc(self, *args: str, code: bool = False) -> str:
-        return self.run([str(self.settings.venv_bin / "dvc"), *args], code=code)[1]
+    def dvc(self, *args: str, code: bool = False, extra_env: dict | None = None) -> str:
+        cmd = [str(self.settings.venv_bin / "dvc"), *args]
+        return self.run(cmd, code=code, extra_env=extra_env)[1]
 
     def read(self, path: str) -> bytes:
         return (self.root / path).read_bytes()
@@ -293,8 +298,19 @@ def resolve_ref(settings: Settings, git_ref: str, force_train: bool) -> dict:
         }
 
 
-def run_stage(settings: Settings, git_sha: str, stage: str, lock: str, force: bool = False):
-    """One DVC stage in a fresh clone: decide, pull its inputs, run, push its outputs."""
+def run_stage(
+    settings: Settings,
+    git_sha: str,
+    stage: str,
+    lock: str,
+    force: bool = False,
+    run_tags: dict | None = None,
+):
+    """One DVC stage in a fresh clone: decide, pull its inputs, run, push its outputs.
+
+    `run_tags` (pipeline_key, airflow_dag_run_id, git_ref) reach train.py through
+    RUN_TAGS_ENV, so the MLflow run carries them from the moment it is created.
+    """
     start = time.perf_counter()
     with workspace(settings, git_sha, stage) as ws:
         ws.write_lock(lock)
@@ -309,7 +325,8 @@ def run_stage(settings: Settings, git_sha: str, stage: str, lock: str, force: bo
             deps = stage_data_deps(dvc_yaml, stage, dvc_files)
             if deps:
                 ws.dvc("pull", *deps)  # transient: Airflow retries the task
-            output = ws.dvc("repro", "--single-item", stage, *flags, code=True)
+            extra = {RUN_TAGS_ENV: json.dumps(run_tags)} if run_tags else None
+            output = ws.dvc("repro", "--single-item", stage, *flags, code=True, extra_env=extra)
             if stage_status(output, stage) != "ran":
                 raise PipelineError(f"stage {stage} was expected to run but DVC skipped it")
             ws.dvc("push", stage)
@@ -333,11 +350,19 @@ def register(
     """Gate and register this DAG run's training run, then tag it with the pipeline facts.
 
     Airflow never retries this task, so the gates run once; only the clone and
-    the MLflow tagging (transient, and safe to repeat) retry, in process.
+    the MLflow calls (transient, and safe to repeat) retry, in process.
     """
     if train["status"] != "ran":
         return asdict(Outcome("up to date", "no new model: the train stage was up to date"))
     run_id = train["run_id"]
+    # an earlier try of train may have logged a run before it failed: retire it first
+    retired = retry_call(
+        lambda: _mlflow_ops(
+            settings, "supersede", "--run-id", run_id, "--key", key, "--dag-run-id", dag_run_id
+        )
+    )
+    for old in retired["superseded"]:
+        print(f"run {old} from an earlier train try: marked FAILED, superseded by {run_id}")
     with workspace(settings, git_sha, "register", attempts=3) as ws:
         ws.write_lock(train["lock"])
         outcome_file = ws.root.parent / f"{ws.root.name}-outcome.json"

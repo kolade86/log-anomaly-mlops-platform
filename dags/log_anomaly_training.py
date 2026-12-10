@@ -111,7 +111,14 @@ def log_anomaly_training():
         def run(resolved: dict, previous: dict | None = None) -> dict:
             lock = previous["lock"] if previous else resolved["lock"]
             force = stage == "train" and resolved["force_train"]
-            result = pipeline.run_stage(settings(), resolved["git_sha"], stage, lock, force)
+            tags = None
+            if stage == "train":
+                tags = {
+                    "pipeline_key": resolved["key"],
+                    "airflow_dag_run_id": get_current_context()["run_id"],
+                    "git_ref": resolved["git_ref"],
+                }
+            result = pipeline.run_stage(settings(), resolved["git_sha"], stage, lock, force, tags)
             log.info("stage %s: %s in %s s", stage, result["status"], result["seconds"])
             return result
 
