@@ -77,19 +77,6 @@ the same as its logged metric, in 26 s (`model-check.txt`).
 `challenger` was cleared when v2 was promoted, and the rollback moved only
 `champion`. Both versions have every gate at `pass`.
 
-## Screenshots
-
-Screenshots: to be added.
-
-How to take them, with the services running, at http://127.0.0.1:5000:
-
-1. **`registry-versions.png`:** click **Models** in the left bar, then
-   **log-anomaly-detector**. The page lists v1 and v2 with their aliases
-   (`champion` on v1). Capture the description and the versions table.
-2. **`registry-version-1.png`:** on that page, click **Version 1**. Show
-   the description and the **Tags** panel: lineage, gate results, metrics and
-   `previous_champion`. Expand the panel if some tags are hidden.
-
 ## Next
 
 - **Stage 5: the reproducibility gate will ignore `dvc.lock`, and only

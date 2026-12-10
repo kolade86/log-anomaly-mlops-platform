@@ -80,6 +80,9 @@ services:
       - --port=5000
       - --serve-artifacts
       - --artifacts-destination=s3://mlflow
+      # Host headers MLflow accepts (DNS-rebinding protection): the browser and
+      # host clients, plus Airflow's tasks, which reach it as mlflow:5000
+      - --allowed-hosts=127.0.0.1:*,localhost:*,mlflow:5000
     environment:
       MLFLOW_BACKEND_STORE_URI: postgresql://${MLFLOW_DB_USER}:${MLFLOW_DB_PASSWORD}@postgres:5432/mlflow
       # The server proxies artifacts, so clients never need storage credentials.
