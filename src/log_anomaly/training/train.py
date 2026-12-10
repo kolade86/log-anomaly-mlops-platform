@@ -2,6 +2,14 @@
 
     python -m log_anomaly.training.train     the DVC `train` stage
 
+One-off runs (for example a deliberately weak model) can override train
+params without touching params.yaml, and write their local outputs elsewhere:
+
+    python -m log_anomaly.training.train --set n_estimators=5 --run-name weak
+        --model-out <dir>/model --metrics-out <dir>/m.json --timing-out <dir>/t.json
+
+Overrides are recorded on the MLflow run (tag `train_overrides`).
+
 Evaluation design:
 
 - **Fit** on the first 90% of train blocks by first-seen time, without labels
@@ -236,6 +244,16 @@ def save_model(result: TrainResult, data: Dataset, parser_dir: Path, out: Path) 
         mlflow.pyfunc.save_model(path=str(out), **kwargs)
 
 
+def _overrides(pairs: list[str], params: dict) -> dict:
+    out = {}
+    for pair in pairs:
+        key, sep, value = pair.partition("=")
+        if not sep or key not in params:
+            raise SystemExit(f"--set expects KEY=VALUE with KEY one of {sorted(params)}: {pair!r}")
+        out[key] = yaml.safe_load(value)
+    return out
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description="Train, evaluate and track the anomaly model.")
     ap.add_argument("--params", type=Path, default=Path("params.yaml"))
@@ -246,6 +264,14 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--model-out", type=Path, default=Path("artifacts/model"))
     ap.add_argument("--metrics-out", type=Path, default=Path("artifacts/train_metrics.json"))
     ap.add_argument("--timing-out", type=Path, default=Path("artifacts/train_timing.json"))
+    ap.add_argument(
+        "--set",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="override a train param for this run only (params.yaml is not changed)",
+    )
+    ap.add_argument("--run-name", default="train")
     args = ap.parse_args(argv)
 
     # MLflow prints an emoji with each run URL; a Windows console encoding
@@ -259,6 +285,8 @@ def main(argv: list[str] | None = None) -> None:
     start = time.perf_counter()
     all_params = yaml.safe_load(args.params.read_text(encoding="utf-8"))
     params = all_params["train"]
+    overrides = _overrides(args.set, params)
+    params = {**params, **overrides}
     parser = Parser.load(args.parser)
     data = load_data(args.features, args.blocks, params["validation_fraction"])
     result = train_and_evaluate(data, params)
@@ -270,8 +298,12 @@ def main(argv: list[str] | None = None) -> None:
 
     run_id = None
     if os.environ.get("MLFLOW_TRACKING_URI"):
-        tags = lineage(args.lock, parser)
-        run_id = log_run(result, data, args.parser, all_params["parser"], tags, run_name="train")
+        tags = {**lineage(args.lock, parser), "run_kind": "train"}
+        if overrides:
+            tags["train_overrides"] = json.dumps(overrides, sort_keys=True)
+        run_id = log_run(
+            result, data, args.parser, all_params["parser"], tags, run_name=args.run_name
+        )
         print(f"MLflow run {run_id} in experiment {EXPERIMENT}", file=sys.stderr)
     else:
         print("MLFLOW_TRACKING_URI is not set: skipped MLflow logging", file=sys.stderr)

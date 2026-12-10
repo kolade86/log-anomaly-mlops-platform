@@ -102,3 +102,14 @@ def test_logged_run_has_lineage_tags(project, tmp_path, monkeypatch):
     assert "heldout_f1" in run.data.metrics and "val_f1" in run.data.metrics
     assert run.data.params["train.n_estimators"] == "50"
     mlflow.set_tracking_uri(None)
+
+
+def test_param_overrides_leave_params_yaml_alone(project, monkeypatch):
+    monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+    before = (project / "params.yaml").read_text()
+    train.main([*cli_args(project), "--set", "n_estimators=5", "--set", "max_samples=16"])
+    metrics = json.loads((project / "artifacts/train_metrics.json").read_text())
+    assert (metrics["params"]["n_estimators"], metrics["params"]["max_samples"]) == (5, 16)
+    assert (project / "params.yaml").read_text() == before
+    with pytest.raises(SystemExit, match="KEY=VALUE"):
+        train.main([*cli_args(project), "--set", "no_such_param=1"])

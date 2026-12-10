@@ -67,7 +67,7 @@ def main(argv: list[str] | None = None) -> None:
         Path("data/features"), Path("data/splits/blocks.csv"), base["validation_fraction"]
     )
     sweep_id = time.strftime("%Y%m%d-%H%M%S")
-    tags = {**train.lineage(Path("dvc.lock"), parser), "sweep": sweep_id}
+    tags = {**train.lineage(Path("dvc.lock"), parser), "sweep": sweep_id, "run_kind": "sweep"}
 
     combos = [dict(zip(GRID, values, strict=True)) for values in itertools.product(*GRID.values())]
     for i, combo in enumerate(combos, start=1):
