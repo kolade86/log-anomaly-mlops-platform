@@ -58,6 +58,8 @@ def _cell(mv, key: str | None) -> str:
     if key is None:
         return ", ".join(mv.aliases) or "-"
     value = mv.tags.get(key, "-")
+    if key == "heldout_fpr" and value != "-":
+        return f"{float(value):.4%}"
     if key.startswith("heldout_") and value != "-":
         return f"{float(value):.4f}"
     return value
@@ -65,9 +67,9 @@ def _cell(mv, key: str | None) -> str:
 
 def side_by_side(left, right, left_title: str, right_title: str) -> str:
     width = max(len(name) for name, _ in ROWS)
-    lines = [f"{'':{width}}  {left_title:34}  {right_title}"]
+    lines = [f"{'':{width}}  {left_title:42}  {right_title}"]
     for name, key in ROWS:
-        lines.append(f"{name:{width}}  {_cell(left, key):34}  {_cell(right, key)}")
+        lines.append(f"{name:{width}}  {_cell(left, key):42}  {_cell(right, key)}")
     return "\n".join(lines)
 
 
