@@ -1,0 +1,96 @@
+# Scenario 3: corruption incident (SIMULATION, --corrupt-rate 0.3), then clean traffic
+
+s3 corrupt start 21:08:23
+s3 corrupt end 21:10:07
+s3 clean start 21:11:55
+s3 clean end 21:12:40
+s3 clean2 start 21:14:50
+s3 clean2 end 21:23:15
+(the first clean run was cut short at 21:12:40 when scenario 5 stopped the API; clean2 is the full one)
+
+### corrupt replay
+
+SIMULATION: 28890 of 95764 lines corrupted (rate 0.3)
+replay of heldout.log to http://127.0.0.1:8000/detect (source=hdfs_replay)
+  blocks read      5000 (skipped 20000; read in 2.9 s)
+  blocks scored    5000 in 100 requests, 0 failed
+  model versions   {'6': 100}
+  duration         99.0 s (50 blocks/s, 967 lines/s)
+  latency/request  p50 43 ms, p95 59 ms, p99 65 ms (max 98 ms; 50 blocks, ~958 lines per request)
+  lines            95764, unknown 28890 (30.168%)
+  live quality     5000 labelled blocks, 202 anomalies: precision 1.0000, recall 0.2921, F1 0.4521, FPR 0.0000%  (tp 59, fp 0, fn 143, tn 4798)
+  results          .replay\s3-corrupt.csv
+
+### Prometheus while firing
+
+# Prometheus instant queries at 2026-12-10 21:11:54 UTC
+## drift
+log_anomaly_monitor_drift_share{job="monitor", model_version="6"} = 0.2609
+log_anomaly_monitor_drift_share{job="monitor", model_version="7"} = 0.1304
+log_anomaly_monitor_drifted_features{job="monitor", model_version="6"} = 12
+log_anomaly_monitor_drifted_features{job="monitor", model_version="7"} = 6
+log_anomaly_monitor_drift_groups{job="monitor", model_version="6"} = 2e+04
+log_anomaly_monitor_drift_groups{job="monitor", model_version="7"} = 5000
+log_anomaly_monitor_drift_sufficient_data{job="monitor", model_version="6"} = 1
+log_anomaly_monitor_drift_sufficient_data{job="monitor", model_version="7"} = 1
+topk(5, log_anomaly_monitor_feature_drift_score){feature="E5", job="monitor", model_version="6"} = 3.068
+topk(5, log_anomaly_monitor_feature_drift_score){feature="E6", job="monitor", model_version="6"} = 3.13
+topk(5, log_anomaly_monitor_feature_drift_score){feature="E7", job="monitor", model_version="6"} = 5.931
+topk(5, log_anomaly_monitor_feature_drift_score){feature="E8", job="monitor", model_version="6"} = 2.874
+topk(5, log_anomaly_monitor_feature_drift_score){feature="E8", job="monitor", model_version="7"} = 2.874
+## data
+log_anomaly:unknown_line_rate:ratio_rate5m{source="hdfs_replay"} = 0.1448
+log_anomaly_monitor_unknown_line_rate{job="monitor", source="hdfs_replay"} = 0.07309
+log_anomaly_monitor_window_groups{job="monitor", source="hdfs_replay"} = 2.5e+04
+log_anomaly_monitor_window_groups{job="monitor", source="k8s_live"} = 0
+log_anomaly_monitor_window_lines{job="monitor", source="hdfs_replay"} = 3.954e+05
+log_anomaly_monitor_window_lines{job="monitor", source="k8s_live"} = 0
+log_anomaly_monitor_empty_groups{job="monitor", source="hdfs_replay"} = 0
+log_anomaly_monitor_oversized_groups{job="monitor", source="hdfs_replay"} = 0
+log_anomaly_monitor_missing_features_groups{job="monitor", source="hdfs_replay"} = 0
+## alerts
+ALERTS{alertname="FeatureDriftDetected", alertstate="firing", job="monitor", model_version="6", severity="warning"} = 1
+ALERTS{alertname="UnknownLineRateHigh", alertstate="firing", severity="warning", source="hdfs_replay"} = 1
+
+### the receiver's firing deliveries (GET /alerts)
+
+{"event": "alert", "received_at": "2026-12-10T21:11:43+00:00", "alertname": "FeatureDriftDetected", "status": "firing", "severity": "warning", "labels": {"instance": "monitor:8080", "job": "monitor", "model_version": "6"}, "summary": "26.09% of features drifted (v6)", "starts_at": "2026-12-10T21:11:33.24Z", "ends_at": "0001-01-01T00:00:00Z"}
+{"event": "alert", "received_at": "2026-12-10T21:11:43+00:00", "alertname": "UnknownLineRateHigh", "status": "firing", "severity": "warning", "labels": {"source": "hdfs_replay"}, "summary": "11.74% of hdfs_replay lines match no template", "starts_at": "2026-12-10T21:11:33.24Z", "ends_at": "0001-01-01T00:00:00Z"}
+
+### clean replay (clean2)
+
+replay of heldout.log to http://127.0.0.1:8000/detect (source=hdfs_replay)
+  blocks read      25000 (skipped 30000; read in 3.4 s)
+  blocks scored    25000 in 500 requests, 0 failed
+  model versions   {'6': 500}
+  duration         499.0 s (50 blocks/s, 956 lines/s)
+  latency/request  p50 46 ms, p95 70 ms, p99 143 ms (max 234 ms; 50 blocks, ~954 lines per request)
+  lines            477168, unknown 0 (0.000%)
+  live quality     25000 labelled blocks, 754 anomalies: precision 0.9967, recall 0.3952, F1 0.5660, FPR 0.0041%  (tp 298, fp 1, fn 456, tn 24245)
+  results          .replay\s3-clean.csv
+
+### Prometheus after both resolved (21:25:54)
+
+# Prometheus instant queries at 2026-12-10 21:25:54 UTC
+## drift
+log_anomaly_monitor_drift_share{job="monitor", model_version="6"} = 0.1304
+log_anomaly_monitor_drifted_features{job="monitor", model_version="6"} = 6
+log_anomaly_monitor_drift_groups{job="monitor", model_version="6"} = 2.705e+04
+log_anomaly_monitor_drift_sufficient_data{job="monitor", model_version="6"} = 1
+topk(5, log_anomaly_monitor_feature_drift_score){feature="E10", job="monitor", model_version="6"} = 0.6102
+topk(5, log_anomaly_monitor_feature_drift_score){feature="E5", job="monitor", model_version="6"} = 0.2674
+topk(5, log_anomaly_monitor_feature_drift_score){feature="E7", job="monitor", model_version="6"} = 6.052
+topk(5, log_anomaly_monitor_feature_drift_score){feature="E8", job="monitor", model_version="6"} = 2.874
+topk(5, log_anomaly_monitor_feature_drift_score){feature="n_lines", job="monitor", model_version="6"} = 1.128
+## data
+log_anomaly:unknown_line_rate:ratio_rate5m{source="hdfs_replay"} = 0
+log_anomaly_monitor_unknown_line_rate{job="monitor", source="hdfs_replay"} = 0
+log_anomaly_monitor_window_groups{job="monitor", source="hdfs_replay"} = 2.705e+04
+log_anomaly_monitor_window_groups{job="monitor", source="k8s_live"} = 0
+log_anomaly_monitor_window_lines{job="monitor", source="hdfs_replay"} = 5.163e+05
+log_anomaly_monitor_window_lines{job="monitor", source="k8s_live"} = 0
+log_anomaly_monitor_empty_groups{job="monitor", source="hdfs_replay"} = 0
+log_anomaly_monitor_oversized_groups{job="monitor", source="hdfs_replay"} = 0
+log_anomaly_monitor_missing_features_groups{job="monitor", source="hdfs_replay"} = 0
+## alerts
+ALERTS  -> (no data)

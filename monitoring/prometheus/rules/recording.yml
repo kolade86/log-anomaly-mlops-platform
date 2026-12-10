@@ -1,0 +1,65 @@
+# Recording rules: what the dashboards and alerts read. Names follow
+# level:metric:operations.
+groups:
+  - name: log_anomaly_api
+    rules:
+      # each API instance's served version, as a model_version label to join on
+      - record: log_anomaly:model_version:info
+        expr: >
+          max by (job, instance, model_version) (
+            label_replace(log_anomaly_model_info, "model_version", "$1", "version", "(.*)")
+          )
+
+      # the error rate: 5xx / all /detect requests, by version (0, not "no data",
+      # while there has never been a 5xx)
+      - record: log_anomaly:detect_errors:ratio_rate5m
+        expr: >
+          (
+            sum by (model_version) (
+              rate(log_anomaly_http_requests_total{route="/detect", status=~"5.."}[5m])
+              * on (job, instance) group_left (model_version) log_anomaly:model_version:info
+            )
+            or
+            0 * sum by (model_version) (
+              rate(log_anomaly_http_requests_total{route="/detect"}[5m])
+              * on (job, instance) group_left (model_version) log_anomaly:model_version:info
+            )
+          )
+          /
+          sum by (model_version) (
+            rate(log_anomaly_http_requests_total{route="/detect"}[5m])
+            * on (job, instance) group_left (model_version) log_anomaly:model_version:info
+          )
+
+      # requests per second on /detect, by version
+      - record: log_anomaly:detect_requests:rate5m
+        expr: >
+          sum by (model_version) (
+            rate(log_anomaly_http_requests_total{route="/detect"}[5m])
+            * on (job, instance) group_left (model_version) log_anomaly:model_version:info
+          )
+
+      # latency by version (all request sizes)
+      - record: log_anomaly:detect_latency_seconds:p50_5m
+        expr: histogram_quantile(0.50, sum by (le, model_version) (rate(log_anomaly_detect_duration_seconds_bucket[5m])))
+      - record: log_anomaly:detect_latency_seconds:p95_5m
+        expr: histogram_quantile(0.95, sum by (le, model_version) (rate(log_anomaly_detect_duration_seconds_bucket[5m])))
+      - record: log_anomaly:detect_latency_seconds:p99_5m
+        expr: histogram_quantile(0.99, sum by (le, model_version) (rate(log_anomaly_detect_duration_seconds_bucket[5m])))
+      # the latency SLO's measure: requests of at most 50 groups
+      - record: log_anomaly:detect_latency_seconds_le50:p95_5m
+        expr: histogram_quantile(0.95, sum by (le, model_version) (rate(log_anomaly_detect_duration_seconds_bucket{size="le_50"}[5m])))
+
+      # anomaly rate by version and source
+      - record: log_anomaly:anomaly_rate:ratio_rate5m
+        expr: >
+          sum by (model_version, source) (rate(log_anomaly_predictions_total{outcome="anomaly"}[5m]))
+          /
+          sum by (model_version, source) (rate(log_anomaly_predictions_total[5m]))
+
+      # unknown-line rate by source
+      - record: log_anomaly:unknown_line_rate:ratio_rate5m
+        expr: >
+          sum by (source) (rate(log_anomaly_unknown_lines_total[5m]))
+          /
+          sum by (source) (rate(log_anomaly_lines_total[5m]))

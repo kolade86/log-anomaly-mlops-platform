@@ -1,0 +1,6 @@
+# Scenario 5: API down
+
+s5 api stop 21:12:40
+s5 api start 21:14:30
+s5 api ready 21:14:42 (200)
+(s5 api stop is when the stop command was issued; the container was stopped at 21:12:42)

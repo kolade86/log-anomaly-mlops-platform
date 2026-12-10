@@ -1,0 +1,129 @@
+# Alert rules. Thresholds come from thresholds.yml; Alertmanager sends every
+# alert to the monitor's webhook (monitoring/alertmanager/alertmanager.yml).
+# Drift and quality alerts use only hdfs_replay: k8s_live never reaches them.
+groups:
+  - name: log_anomaly_service
+    rules:
+      - alert: ApiDown
+        expr: up{job=~"api|api-compare"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The inference API ({{ $labels.instance }}) is down"
+          description: >-
+            Prometheus can't scrape {{ $labels.instance }} (job {{ $labels.job }}) for 1
+            minute: the process or container is not running, so /detect gets no answers.
+
+      - alert: ApiNotReady
+        expr: log_anomaly_ready == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The API ({{ $labels.instance }}) is up but not ready"
+          description: >-
+            Its assigned model version hasn't loaded or failed a check for 2 minutes:
+            /detect answers 503. The reason is in /health/ready and the API's logs.
+
+      - alert: HighErrorRate
+        expr: log_anomaly:detect_errors:ratio_rate5m > scalar(threshold:detect_error_ratio)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "/detect errors at {{ $value | humanizePercentage }} (v{{ $labels.model_version }})"
+          description: >-
+            More than 5% of /detect requests answered with a 5xx over 5 minutes, for model
+            version {{ $labels.model_version }}. That uses up the availability SLO (docs/slo.md).
+
+      - alert: LatencySLOBreach
+        expr: >
+          log_anomaly:detect_latency_seconds_le50:p95_5m
+          > scalar(threshold:detect_latency_p95_seconds)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "p95 /detect latency {{ $value | humanizeDuration }} (v{{ $labels.model_version }})"
+          description: >-
+            The 95th percentile latency of /detect requests of at most 50 groups has been
+            above 250 ms for 5 minutes (the latency SLO in docs/slo.md).
+
+  - name: log_anomaly_data_and_model
+    rules:
+      - alert: UnknownLineRateHigh
+        expr: >
+          log_anomaly:unknown_line_rate:ratio_rate5m{source="hdfs_replay"}
+          > scalar(threshold:unknown_line_rate)
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of hdfs_replay lines match no template"
+          description: >-
+            Over 5 minutes, more than 5% of HDFS lines matched none of the parser's templates
+            (normally about 0%). The logs have changed (new messages, a new format or
+            corruption): the model sees them only as "unknown". k8s_live isn't included: its
+            lines are never expected to match HDFS templates.
+
+      - alert: FeatureDriftDetected
+        expr: >
+          log_anomaly_monitor_drift_share > scalar(threshold:drift_share)
+          and on (model_version) log_anomaly_monitor_drift_sufficient_data == 1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of features drifted (v{{ $labels.model_version }})"
+          description: >-
+            Over the monitor's window (15 minutes), more than 20% of the features of
+            hdfs_replay traffic drifted (PSI >= 0.1) from version {{ $labels.model_version }}'s
+            training features, with enough data (500 groups or more). The top drifted
+            features are on the Model dashboard.
+
+      - alert: LiveQualityDegraded
+        expr: >
+          log_anomaly_monitor_live_f1
+          < on (model_version)
+            (log_anomaly_monitor_benchmark_f1 * scalar(threshold:live_f1_ratio))
+          and on (model_version) log_anomaly_monitor_live_quality_sufficient_data == 1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Live F1 {{ $value | printf \"%.3f\" }} is below 80% of the benchmark (v{{ $labels.model_version }})"
+          description: >-
+            On labelled hdfs_replay traffic in the monitor's window (at least 1,000 groups
+            with 20 anomalies), model version {{ $labels.model_version }} scores an F1 below
+            0.8 x its held-out benchmark F1, for 5 minutes.
+
+  - name: log_anomaly_pipeline_health
+    rules:
+      - alert: CaptureFailing
+        expr: >
+          sum by (job, instance) (increase(log_anomaly_capture_dropped_total[5m])) > 0
+          or sum by (job, instance) (increase(log_anomaly_capture_errors_total[5m])) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Prediction capture is dropping records ({{ $labels.instance }})"
+          description: >-
+            The API couldn't write capture batches to the object store (or its buffer was
+            full) in the last 5 minutes. Serving is unaffected, but drift and live quality
+            are missing that traffic.
+
+      - alert: MonitorStale
+        expr: >
+          time() - log_anomaly_monitor_last_success_timestamp_seconds
+          > scalar(threshold:monitor_stale_seconds)
+          or up{job="monitor"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The monitor hasn't completed a cycle in over 5 minutes"
+          description: >-
+            Drift, data quality and live quality numbers are stale: the monitor is down or
+            its cycles keep failing (see log_anomaly_monitor_cycle_errors_total and its logs).

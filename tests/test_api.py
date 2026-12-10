@@ -235,6 +235,23 @@ def test_api_scores_equal_the_pyfunc(served):
         assert g["unknown_lines"] == row["unknown_lines"] and g["n_lines"] == row["n_lines"]
 
 
+def test_every_sources_counters_start_at_zero_once_ready(served):
+    # a series first scraped at its value N reads as rate 0: k8s_live's first
+    # traffic would be invisible to rate() if its counters only appeared then
+    http, _, _ = served
+    text = http.get("/metrics").text
+    for source in ("hdfs_replay", "k8s_live"):
+        labels = f'model_version="1",source="{source}"'
+        assert f"log_anomaly_lines_total{{{labels}}} " in text
+        assert f"log_anomaly_unknown_lines_total{{{labels}}} " in text
+        for outcome in ("anomaly", "normal"):
+            assert (
+                f'log_anomaly_predictions_total{{model_version="1",outcome="{outcome}",'
+                f'source="{source}"}} '
+            ) in text
+        assert f'log_anomaly_capture_records_total{{source="{source}"}} ' in text
+
+
 def test_metrics_labels_and_no_group_ids(served):
     http, _, run_id = served
     groups = fixture_groups(4)

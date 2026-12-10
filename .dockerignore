@@ -1,11 +1,14 @@
-# Build context for docker/airflow and docker/api (the repo root): only what the
-# images need.
+# Build context for docker/airflow, docker/api and docker/monitor (the repo
+# root): only what the images need.
 # (docker/mlflow builds from its own folder and ignores this file.)
 *
 !pyproject.toml
 !README.md
 !requirements-fit.txt
+!requirements-monitor.txt
 !src/
 !dags/
+# the monitor image's test stage
+!tests/monitoring/
 **/__pycache__
 **/*.pyc

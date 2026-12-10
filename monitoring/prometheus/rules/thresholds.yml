@@ -1,0 +1,34 @@
+# Every alert threshold, in one place. Each is a constant series the alert rules
+# compare against (`> scalar(threshold:...)`), so changing a threshold is a
+# one-line change here, and `promtool test rules` checks the alerts with them.
+#
+# The monitor's minimum-sample rules (drift: 500 groups; live quality: 1,000
+# groups with 20 anomalies) are its settings (src/log_anomaly/monitoring/settings.py):
+# below them it reports "insufficient data" and publishes no share or F1.
+groups:
+  - name: thresholds
+    rules:
+      # HighErrorRate: share of /detect requests answered 5xx, over 5 min
+      - record: threshold:detect_error_ratio
+        expr: vector(0.05)
+      # LatencySLOBreach: p95 /detect latency (requests of <= 50 groups), over 5 min;
+      # the SLO in docs/slo.md
+      - record: threshold:detect_latency_p95_seconds
+        expr: vector(0.25)
+      # UnknownLineRateHigh: unknown lines / lines on hdfs_replay, over 5 min.
+      # Held-out HDFS traffic runs at about 0%: 5% means the logs changed.
+      - record: threshold:unknown_line_rate
+        expr: vector(0.05)
+      # FeatureDriftDetected: share of the 46 features whose PSI against the
+      # served version's training features is >= 0.1. Held-out traffic already
+      # sits at 0.13-0.15 (6-7 features: the held-out period differs from the
+      # training period); 30% corrupted lines give 0.26 (12 features).
+      - record: threshold:drift_share
+        expr: vector(0.2)
+      # LiveQualityDegraded: live F1 below this fraction of the version's
+      # benchmark (held-out) F1
+      - record: threshold:live_f1_ratio
+        expr: vector(0.8)
+      # MonitorStale: seconds since the monitor's last good cycle (5 cycles)
+      - record: threshold:monitor_stale_seconds
+        expr: vector(300)

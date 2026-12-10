@@ -1,0 +1,106 @@
+"""The monitoring configuration, checked without Docker: dashboards, rules, Alertmanager.
+
+(CI also runs promtool check config / check rules / test rules and amtool
+check-config in their own images.)"""
+
+import json
+import re
+
+import pytest
+import yaml
+
+from conftest import ROOT
+
+MON = ROOT / "monitoring"
+DASHBOARDS = sorted((MON / "grafana" / "dashboards").glob("*.json"))
+
+
+def provisioned_uid() -> str:
+    conf = yaml.safe_load((MON / "grafana/provisioning/datasources/prometheus.yml").read_text())
+    (ds,) = conf["datasources"]
+    return ds["uid"]
+
+
+def rule_names() -> set[str]:
+    names = set()
+    for path in (MON / "prometheus" / "rules").glob("*.yml"):
+        for group in yaml.safe_load(path.read_text())["groups"]:
+            names |= {r.get("record") or r.get("alert") for r in group["rules"]}
+    return names
+
+
+def panels(dashboard: dict):
+    for p in dashboard["panels"]:
+        yield p
+        yield from p.get("panels", [])
+
+
+def test_there_are_two_dashboards():
+    assert [p.name for p in DASHBOARDS] == ["model.json", "service.json"]
+
+
+@pytest.mark.parametrize("path", DASHBOARDS, ids=lambda p: p.name)
+def test_dashboards_use_the_provisioned_datasource_and_known_rules(path):
+    dashboard = json.loads(path.read_text(encoding="utf-8"))
+    uid, known = provisioned_uid(), rule_names()
+    ids = [p["id"] for p in panels(dashboard)]
+    assert len(ids) == len(set(ids))
+    for p in panels(dashboard):
+        if p["type"] in ("row", "text"):
+            continue
+        assert p["datasource"]["uid"] == uid, p["title"]
+        for t in p["targets"]:
+            assert t["datasource"]["uid"] == uid
+            for name in re.findall(r"\b((?:log_anomaly|threshold):[a-z0-9_:]+)", t["expr"]):
+                assert name in known, f"{p['title']}: {name} isn't a recording rule"
+
+
+def test_the_model_dashboard_keeps_k8s_live_in_its_own_row():
+    dashboard = json.loads((MON / "grafana/dashboards/model.json").read_text(encoding="utf-8"))
+    row, seen = None, {}
+    for p in dashboard["panels"]:
+        if p["type"] == "row":
+            row = p["title"]
+            continue
+        for t in p.get("targets", []):
+            seen.setdefault(row, []).append(t["expr"])
+    k8s_rows = {r for r, exprs in seen.items() if any("k8s_live" in e for e in exprs)}
+    assert k8s_rows == {"K8s live (integration only)"}
+    for r, exprs in seen.items():
+        if r and (r.startswith("Drift") or r.startswith("Live quality")):
+            assert all("monitor_" in e or "threshold:" in e for e in exprs)
+
+
+def test_every_alert_has_severity_summary_and_description():
+    alerts = []
+    for group in yaml.safe_load((MON / "prometheus/rules/alerts.yml").read_text())["groups"]:
+        alerts += [r for r in group["rules"] if "alert" in r]
+    names = {a["alert"] for a in alerts}
+    assert names == {
+        "ApiDown", "ApiNotReady", "HighErrorRate", "LatencySLOBreach", "UnknownLineRateHigh",
+        "FeatureDriftDetected", "LiveQualityDegraded", "CaptureFailing", "MonitorStale",
+    }  # fmt: skip
+    for a in alerts:
+        assert a["labels"]["severity"] in ("critical", "warning")
+        assert a["annotations"]["summary"] and a["annotations"]["description"]
+
+
+def test_alertmanager_sends_everything_to_the_monitor_webhook():
+    conf = yaml.safe_load((MON / "alertmanager/alertmanager.yml").read_text())
+    (receiver,) = conf["receivers"]
+    assert conf["route"]["receiver"] == receiver["name"]
+    (hook,) = receiver["webhook_configs"]
+    assert hook["url"] == "http://monitor:8080/alerts" and hook["send_resolved"] is True
+
+
+def test_compose_publishes_only_on_loopback_and_pins_images():
+    compose = yaml.safe_load((ROOT / "compose.yaml").read_text())
+    for name, service in compose["services"].items():
+        for port in service.get("ports", []):
+            assert str(port).startswith("127.0.0.1:"), (name, port)
+        image = service.get("image", "")
+        if "build" not in service:
+            assert "@sha256:" in image or re.search(r":\d", image), (name, image)
+    for name in ("prometheus", "alertmanager", "grafana"):
+        assert "@sha256:" in compose["services"][name]["image"]
+    assert compose["services"]["api-v7"]["profiles"] == ["compare"]

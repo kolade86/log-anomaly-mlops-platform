@@ -21,6 +21,7 @@ dependencies = [
 
 [project.optional-dependencies]
 serve = [
+    "boto3==1.43.117",  # prediction capture to the object store (matches dvc[s3]'s botocore)
     "fastapi==0.166.0",
     "mlflow-skinny==3.18.1",  # the tracking server's version, without the server
     "prometheus-client==0.26.0",

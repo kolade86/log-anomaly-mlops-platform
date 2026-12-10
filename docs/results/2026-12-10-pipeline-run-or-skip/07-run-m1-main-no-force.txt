@@ -1,0 +1,39 @@
+# After the merge (PR #8, merge commit 7e89234): force_train=false on main
+$ docker compose exec airflow-scheduler airflow dags trigger log_anomaly_training -r m1-main-no-force -c '{"git_ref": "main", "force_train": false}'
+DAG run m1-main-no-force: success  conf={"git_ref": "main", "force_train": false}
+  queued 2026-12-10T20:07:06.950148Z  start 2026-12-10T20:07:07.641288Z  end 2026-12-10T20:07:32.015957Z  duration 24.4 s
+  note: commit 7e89234 (main), data 0b061023, key 60aac84aae7c92e7: ran nothing; skipped split, parse, features, train: no new model: the train stage was up to date
+  task                 state      try  seconds
+  resolve_ref          success      1      3.0
+  check_already_done   success      1      1.8
+  split                success      1      3.7
+  parse                success      1      3.6
+  features             success      1      4.0
+  train                success      1      3.7
+  register             success      1      0.3
+  summary              success      1      0.3
+  --- resolve_ref attempt=1
+    20:07:10 workspace resolve-wxw9g06v deleted
+    20:07:10 git_ref main -> commit 7e89234ce5ef3611d14197da2a7cc380221dbbac, key 60aac84aae7c92e7
+  --- check_already_done attempt=1
+    20:07:13 key 60aac84aae7c92e7 not processed yet
+  --- split attempt=1
+    20:07:17 stage split: up to date, skipped (nothing downloaded)
+    20:07:17 workspace split-dkfkw2_f deleted
+    20:07:17 stage split: skipped in 3.5 s
+  --- parse attempt=1
+    20:07:21 stage parse: up to date, skipped (nothing downloaded)
+    20:07:21 workspace parse-syqf_k_d deleted
+    20:07:21 stage parse: skipped in 3.3 s
+  --- features attempt=1
+    20:07:25 stage features: up to date, skipped (nothing downloaded)
+    20:07:25 workspace features-yhlfffme deleted
+    20:07:25 stage features: skipped in 3.7 s
+  --- train attempt=1
+    20:07:29 stage train: up to date, skipped (nothing downloaded)
+    20:07:29 workspace train-v1obg7r4 deleted
+    20:07:29 stage train: skipped in 3.4 s
+  --- register attempt=1
+    20:07:30 outcome: no new model: the train stage was up to date
+  --- summary attempt=1
+    20:07:31 SUMMARY: commit 7e89234 (main), data 0b061023, key 60aac84aae7c92e7: ran nothing; skipped split, parse, features, train: no new model: the train stage was up to date

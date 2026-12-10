@@ -1,0 +1,69 @@
+# Scenario 1: baseline, 10,000 held-out blocks to v6 (port 8000)
+
+baseline start 21:03:37
+baseline end 21:05:22
+
+### replay summary
+
+replay of heldout.log to http://127.0.0.1:8000/detect (source=hdfs_replay)
+  blocks read      10000 (skipped 0; read in 2.9 s)
+  blocks scored    10000 in 200 requests, 0 failed
+  model versions   {'6': 200}
+  duration         99.5 s (100 blocks/s, 1340 lines/s)
+  latency/request  p50 38 ms, p95 64 ms, p99 115 ms (max 153 ms; 50 blocks, ~667 lines per request)
+  lines            133359, unknown 0 (0.000%)
+  live quality     10000 labelled blocks, 167 anomalies: precision 0.6169, recall 0.9162, F1 0.7373, FPR 0.9661%  (tp 153, fp 95, fn 14, tn 9738)
+  results          .replay\s1-baseline-v6.csv
+
+### Prometheus after the monitor's next cycle
+
+# Prometheus instant queries at 2026-12-10 21:06:03 UTC
+## live
+log_anomaly_monitor_live_f1{job="monitor", model_version="6"} = 0.7373
+log_anomaly_monitor_benchmark_f1{job="monitor", model_version="6"} = 0.5362
+log_anomaly_monitor_live_f1_ratio{job="monitor", model_version="6"} = 1.375
+log_anomaly_monitor_live_precision{job="monitor", model_version="6"} = 0.6169
+log_anomaly_monitor_live_recall{job="monitor", model_version="6"} = 0.9162
+log_anomaly_monitor_live_fpr{job="monitor", model_version="6"} = 0.009661
+log_anomaly_monitor_live_groups{job="monitor", model_version="6"} = 1e+04
+log_anomaly_monitor_live_anomalies{job="monitor", model_version="6"} = 167
+log_anomaly_monitor_live_quality_sufficient_data{job="monitor", model_version="6"} = 1
+## drift
+log_anomaly_monitor_drift_share{job="monitor", model_version="6"} = 0.1522
+log_anomaly_monitor_drifted_features{job="monitor", model_version="6"} = 7
+log_anomaly_monitor_drift_groups{job="monitor", model_version="6"} = 1e+04
+log_anomaly_monitor_drift_sufficient_data{job="monitor", model_version="6"} = 1
+topk(5, log_anomaly_monitor_feature_drift_score){feature="E5", job="monitor", model_version="6"} = 6.313
+topk(5, log_anomaly_monitor_feature_drift_score){feature="E6", job="monitor", model_version="6"} = 7.122
+topk(5, log_anomaly_monitor_feature_drift_score){feature="E7", job="monitor", model_version="6"} = 2.922
+topk(5, log_anomaly_monitor_feature_drift_score){feature="E8", job="monitor", model_version="6"} = 2.874
+topk(5, log_anomaly_monitor_feature_drift_score){feature="n_lines", job="monitor", model_version="6"} = 9.994
+## data
+log_anomaly:unknown_line_rate:ratio_rate5m{source="hdfs_replay"} = 0
+log_anomaly_monitor_unknown_line_rate{job="monitor", source="hdfs_replay"} = 0
+log_anomaly_monitor_window_groups{job="monitor", source="hdfs_replay"} = 1e+04
+log_anomaly_monitor_window_groups{job="monitor", source="k8s_live"} = 0
+log_anomaly_monitor_window_lines{job="monitor", source="hdfs_replay"} = 1.334e+05
+log_anomaly_monitor_window_lines{job="monitor", source="k8s_live"} = 0
+log_anomaly_monitor_empty_groups{job="monitor", source="hdfs_replay"} = 0
+log_anomaly_monitor_oversized_groups{job="monitor", source="hdfs_replay"} = 0
+log_anomaly_monitor_missing_features_groups{job="monitor", source="hdfs_replay"} = 0
+## service
+log_anomaly:detect_requests:rate5m{model_version="6"} = 0.7018
+log_anomaly:detect_errors:ratio_rate5m{model_version="6"} = 0
+log_anomaly:detect_latency_seconds:p50_5m{model_version="6"} = 0.03757
+log_anomaly:detect_latency_seconds:p95_5m{model_version="6"} = 0.04922
+log_anomaly:detect_latency_seconds:p99_5m{model_version="6"} = 0.075
+log_anomaly:detect_latency_seconds_le50:p95_5m{model_version="6"} = 0.04922
+log_anomaly:anomaly_rate:ratio_rate5m{model_version="6", source="hdfs_replay"} = 0.0248
+log_anomaly_ready{job="api"} = 1
+up{job="alertmanager"} = 1
+up{job="api"} = 1
+up{job="monitor"} = 1
+up{job="prometheus"} = 1
+## alerts
+ALERTS  -> (no data)
+
+### the monitor's cycle log line (21:05:37)
+
+{"event":"monitor_cycle","at":"2026-12-10T21:05:37+00:00","seconds":4.64,"records":10000,"model_records":10000,"failed":[],"data_quality":[{"source":"hdfs_replay","groups":10000,"lines":133359,"unknown_lines":0,"empty_groups":0,"oversized_groups":0,"missing_features_groups":0,"unknown_rate":0.0}],"drift":[{"model_version":"6","groups":10000,"status":"ok","share":0.15217391304347827,"drifted":7,"top":[["n_lines",9.99442995257449],["E6",7.122051123572105],["E5",6.313278524625318],["E7",2.9219839206454865],["E8",2.874007867493262]]}],"quality":[{"model_version":"6","groups":10000,"anomalies":167,"sufficient":true,"precision":0.6169354838709677,"recall":0.9161676646706587,"f1":0.7373493975903614,"fpr":0.009661344452354318,"benchmark_f1":0.5362273579013116,"f1_ratio":1.3750685911964693,"status":"ok"}]}

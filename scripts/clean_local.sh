@@ -12,12 +12,14 @@
 #                                      workspaces (.airflow), and the replay
 #                                      results (.replay)
 #   scripts/clean_local.sh --all       also delete the Docker volumes (object
-#                                      store; Postgres, which holds both the
-#                                      MLflow and the Airflow databases) and the
-#                                      images pulled or built for this project
-#                                      (including the Airflow and API images and
-#                                      the Trivy scanner); the data must then be
-#                                      downloaded again
+#                                      store, with the prediction capture;
+#                                      Postgres, which holds both the MLflow and
+#                                      the Airflow databases; Prometheus,
+#                                      Alertmanager and Grafana) and the images
+#                                      pulled or built for this project
+#                                      (including the Airflow, API and monitor
+#                                      images and the Trivy scanner); the data
+#                                      must then be downloaded again
 #
 # Touches only paths inside this repo, and this project's own Docker volumes
 # and images. .venv, .env and .dvc/config.local are listed but always kept.
@@ -33,23 +35,32 @@ case "${1:-}" in
   "") ;;
   --dry-run) MODE=dry-run ;;
   --all) MODE=all ;;
-  -h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) echo "unknown option: $1 (use --dry-run or --all)" >&2; exit 2 ;;
 esac
 
 LOCAL_PATHS=(data/download data/raw data/splits data/features artifacts .dvc/cache .dvc/tmp
   mlruns mlartifacts .airflow/logs .airflow/workspaces .replay)
 KEPT_PATHS=(.venv .env .dvc/config.local)
-VOLUMES=(log-anomaly_objectstore-data log-anomaly_postgres-data)
+VOLUMES=(log-anomaly_objectstore-data log-anomaly_postgres-data log-anomaly_prometheus-data
+  log-anomaly_alertmanager-data log-anomaly_grafana-data)
 # The images in compose.yaml, the base images of our builds (a FROM line, or the
 # *_IMAGE build argument it names), and the Trivy image CI scans with.
 mapfile -t IMAGES < <({
   sed -n 's/^ *image: *//p' compose.yaml
   sed -n 's/^FROM \([^$ ][^ ]*\).*/\1/p; s/^ARG [A-Z_]*_IMAGE=//p' docker/*/Dockerfile | sort -u
   sed -n 's/^ *TRIVY_IMAGE: *//p' .github/workflows/ci.yml
-  } | sed 's/@sha256:.*//'  # by tag: docker image ls/rm don't match a tag@digest reference
+  } | grep '[:/]' |  # drop build-stage names (FROM build)
+  # repo:tag@digest -> repo@digest: an image pulled by digest has no tag, and
+  # docker image rm accepts repo@digest but not tag@digest.
+  sed 's/^\([^@]*\):[^:@/]*@\(sha256:.*\)$/\1@\2/' | sort -u
 )
 
+# An image's size, by repo:tag or repo@digest (image ls hides untagged images).
+image_size() {
+  docker image inspect "$1" --format '{{.Size}}' 2>/dev/null |
+    awk '{printf "%.0fMB\n", $1 / 1000000}'
+}
 size_of() { if [ -e "$1" ]; then du -sh "$1" 2>/dev/null | cut -f1; else echo "-"; fi; }
 have_docker() { command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; }
 
@@ -69,7 +80,7 @@ if have_docker; then
     printf '    %-45s %s\n' "volume $v" "${size:--}"
   done
   for i in "${IMAGES[@]}"; do
-    size=$(docker image ls "$i" --format '{{.Size}}' 2>/dev/null | head -1)
+    size=$(image_size "$i")
     printf '    %-45s %s\n' "image $i" "${size:--}"
   done
 else
@@ -118,8 +129,8 @@ if [ "$MODE" = all ]; then
       POSTGRES_ADMIN_PASSWORD=unused MLFLOW_DB_USER=unused MLFLOW_DB_PASSWORD=unused \
       AIRFLOW_DB_USER=unused AIRFLOW_DB_PASSWORD=unused AIRFLOW_ADMIN_PASSWORD=unused \
       AIRFLOW_FERNET_KEY=unused AIRFLOW_API_SECRET_KEY=unused AIRFLOW_JWT_SECRET=unused \
-      PIPELINE_REPO_URL=unused MODEL_VERSION=1 \
-      docker compose down -v
+      PIPELINE_REPO_URL=unused MODEL_VERSION=1 GRAFANA_ADMIN_PASSWORD=unused \
+      docker compose --profile compare down -v
     for i in "${IMAGES[@]}"; do
       docker image rm "$i" >/dev/null 2>&1 && echo "removed image $i" || true
     done

@@ -1,0 +1,8 @@
+# Capture's cost to serving: A/B before and after the CPU-share fix
+
+2,000 held-out blocks (skip 20,000) at rate 2, 50 blocks per request, v6, same machine.
+
+capture off:                     latency/request  p50 46 ms, p95 60 ms, p99 64 ms (max 64 ms; 50 blocks, ~962 lines per request)
+capture on, first version:       latency/request  p50 40 ms, p95 167 ms, p99 198 ms (max 198 ms; 50 blocks, ~962 lines per request)
+capture off (re-run):            latency/request  p50 38 ms, p95 59 ms, p99 65 ms (max 65 ms; 50 blocks, ~962 lines per request)
+capture on, chunked + 25% CPU:   latency/request  p50 44 ms, p95 66 ms, p99 84 ms (max 84 ms; 50 blocks, ~962 lines per request)

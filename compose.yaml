@@ -1,7 +1,46 @@
 # Local platform: object store (SeaweedFS), Postgres, the MLflow tracking
-# server and Airflow (LocalExecutor). Credentials come from .env (copy
-# .env.example). Every published port is bound to the loopback interface only.
+# server, Airflow (LocalExecutor), the inference API and monitoring
+# (Prometheus, Alertmanager, Grafana, the monitor). Credentials come from .env
+# (copy .env.example). Every published port is bound to the loopback interface only.
 name: log-anomaly
+
+# The inference API; `api` serves MODEL_VERSION, `api-v7` (profile compare) v7.
+x-api: &api
+  build:
+    context: .  # the repo root (see .dockerignore)
+    dockerfile: docker/api/Dockerfile
+    args:
+      GIT_SHA: ${GIT_SHA:-unknown}  # GIT_SHA=$(git rev-parse HEAD) docker compose build api
+  image: log-anomaly/api:0.1.0
+  environment: &api-env
+    MODEL_NAME: log-anomaly-detector
+    MODEL_VERSION: ${MODEL_VERSION:?set MODEL_VERSION in .env (a registry version number)}
+    MLFLOW_TRACKING_URI: http://mlflow:5000
+    # prediction capture to the object store (never the raw lines)
+    CAPTURE_ENABLED: "true"
+    CAPTURE_ENDPOINT_URL: http://objectstore:8333
+    AWS_ACCESS_KEY_ID: ${OBJECTSTORE_ACCESS_KEY}
+    AWS_SECRET_ACCESS_KEY: ${OBJECTSTORE_SECRET_KEY}
+    AWS_DEFAULT_REGION: us-east-1  # required by boto3; nothing here talks to AWS
+  read_only: true
+  tmpfs:
+    - /tmp  # HOME and the model download; nothing else is writable
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  depends_on:  # not the object store: capture failing must never stop serving
+    mlflow:
+      condition: service_healthy
+  healthcheck:  # compose waits for ready (the image's own HEALTHCHECK only checks live)
+    test:
+      - CMD
+      - python
+      - -c
+      - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=2)"
+    interval: 5s
+    timeout: 3s
+    retries: 6
+    start_period: 60s
+  restart: unless-stopped
 
 x-airflow: &airflow
   build:
@@ -109,40 +148,119 @@ services:
       start_period: 30s
     restart: unless-stopped
 
-  # --- Airflow 3, LocalExecutor: the minimum set of services ---------------
   api:  # the inference API: serves the one version MODEL_VERSION names
-    build:
-      context: .  # the repo root (see .dockerignore)
-      dockerfile: docker/api/Dockerfile
-      args:
-        GIT_SHA: ${GIT_SHA:-unknown}  # GIT_SHA=$(git rev-parse HEAD) docker compose build api
-    image: log-anomaly/api:0.1.0
-    environment:
-      MODEL_NAME: log-anomaly-detector
-      MODEL_VERSION: ${MODEL_VERSION:?set MODEL_VERSION in .env (a registry version number)}
-      MLFLOW_TRACKING_URI: http://mlflow:5000
+    <<: *api
     ports:
       - "127.0.0.1:8000:8000"
+
+  api-v7:  # a second API pinned to v7, for per-version views (a canary preview)
+    <<: *api
+    profiles: [compare]  # only with: docker compose --profile compare up -d
+    environment:
+      <<: *api-env
+      MODEL_VERSION: "7"
+    ports:
+      - "127.0.0.1:8001:8000"
+
+  # --- Monitoring -------------------------------------------------------------
+  monitor:  # data quality, drift and live quality from the capture; the alert webhook
+    build:
+      context: .  # the repo root (see .dockerignore)
+      dockerfile: docker/monitor/Dockerfile
+    image: log-anomaly/monitor:0.1.0
+    environment:
+      MONITOR_INTERVAL: "60"
+      MONITOR_WINDOW: "900"
+      S3_ENDPOINT_URL: http://objectstore:8333
+      AWS_ACCESS_KEY_ID: ${OBJECTSTORE_ACCESS_KEY}
+      AWS_SECRET_ACCESS_KEY: ${OBJECTSTORE_SECRET_KEY}
+      AWS_DEFAULT_REGION: us-east-1
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      LABELS_PATH: /data/blocks.csv
+    volumes:
+      # the labels ("ground truth that arrives later"): dvc pull data/splits/blocks.csv
+      - ./data/splits/blocks.csv:/data/blocks.csv:ro
+    ports:
+      - "127.0.0.1:8090:8080"
     read_only: true
     tmpfs:
-      - /tmp  # HOME and the model download; nothing else is writable
+      - /tmp  # HOME and the reference-features cache
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     depends_on:
+      objectstore:
+        condition: service_healthy
       mlflow:
         condition: service_healthy
-    healthcheck:  # compose waits for ready (the image's own HEALTHCHECK only checks live)
-      test:
-        - CMD
-        - python
-        - -c
-        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=2)"
-      interval: 5s
-      timeout: 3s
-      retries: 6
-      start_period: 60s
     restart: unless-stopped
 
+  prometheus:
+    image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=2d  # local: short retention
+      - --storage.tsdb.retention.size=1GB
+      - --web.enable-lifecycle
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/rules:/etc/prometheus/rules:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  alertmanager:
+    image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --data.retention=24h
+    volumes:
+      - ./monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
+    ports:
+      - "127.0.0.1:9093:9093"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9093/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:13.3.3@sha256:0446304a3080a17bd1a795e37471547791d04ca3a72f40279013202e04a61e64
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/service.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+
+  # --- Airflow 3, LocalExecutor: the minimum set of services ---------------
   airflow-init:  # one-shot: migrate the metadata DB and create the training pool
     <<: *airflow
     command:
@@ -231,3 +349,9 @@ volumes:
     name: log-anomaly_objectstore-data
   postgres-data:
     name: log-anomaly_postgres-data
+  prometheus-data:
+    name: log-anomaly_prometheus-data
+  alertmanager-data:
+    name: log-anomaly_alertmanager-data
+  grafana-data:
+    name: log-anomaly_grafana-data

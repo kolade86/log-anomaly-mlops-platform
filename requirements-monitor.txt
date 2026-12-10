@@ -1,0 +1,18 @@
+# The monitor service (docker/monitor/Dockerfile), installed in its own environment:
+#   pip install -r requirements-monitor.txt && pip install --no-deps .
+#
+# Not a pyproject extra: Evidently (0.7.23, the latest) doesn't run on pandas 3
+# (it imports pandas.core.dtypes.common.infer_dtype_from_object, removed in
+# pandas 3), while the package's core pins pandas 3.1.2 for the model. The
+# monitor never runs scoring code (it reads capture records, training features
+# and labels), so it can use pandas 2.3.3. Its modules import nothing from the
+# core but the package itself (`--no-deps`).
+evidently==0.7.23
+pandas==2.3.3
+numpy==2.5.5
+pyarrow==26.0.1
+boto3==1.43.117
+fastapi==0.166.0
+uvicorn==0.56.0
+prometheus-client==0.26.0
+pydantic-settings==2.16.4

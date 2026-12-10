@@ -1,0 +1,68 @@
+# Scenario 6: capture outage (object store stopped while replaying)
+
+s6 replay start 21:34:39
+s6 objectstore stop 21:35:00
+s6 delivered 21:37:03
+s6 objectstore start 21:37:03
+s6 replay end 21:38:42
+
+### replay through the outage (every /detect must be 200: 0 failed)
+
+replay of heldout.log to http://127.0.0.1:8000/detect (source=hdfs_replay)
+  blocks read      12000 (skipped 0; read in 2.6 s)
+  blocks scored    12000 in 240 requests, 0 failed
+  model versions   {'6': 240}
+  duration         239.1 s (50 blocks/s, 683 lines/s)
+  latency/request  p50 39 ms, p95 63 ms, p99 130 ms (max 149 ms; 50 blocks, ~681 lines per request)
+  lines            163329, unknown 2 (0.001%)
+  live quality     12000 labelled blocks, 221 anomalies: precision 0.6348, recall 0.8416, F1 0.7237, FPR 0.9084%  (tp 186, fp 107, fn 35, tn 11672)
+  results          .replay\s6.csv
+
+### Prometheus before
+
+sum by (job, source) (log_anomaly_capture_records_total){job="api", source="hdfs_replay"} = 2.5e+04
+sum by (job, source) (log_anomaly_capture_records_total){job="api", source="k8s_live"} = 100
+sum by (job, reason) (log_anomaly_capture_dropped_total){job="api", reason="buffer_failed"} = 0
+sum by (job, reason) (log_anomaly_capture_dropped_total){job="api", reason="buffer_full"} = 0
+sum by (job, reason) (log_anomaly_capture_dropped_total){job="api", reason="features_failed"} = 0
+sum by (job, reason) (log_anomaly_capture_dropped_total){job="api", reason="write_failed"} = 0
+sum by (job, stage) (log_anomaly_capture_errors_total){job="api", stage="features"} = 0
+sum by (job, stage) (log_anomaly_capture_errors_total){job="api", stage="write"} = 0
+sum by (job) (increase(log_anomaly_capture_dropped_total[5m])){job="api"} = 0
+
+### Prometheus while CaptureFailing fired (21:37:03)
+
+# Prometheus instant queries at 2026-12-10 21:37:03 UTC
+## capture
+sum by (job, source) (log_anomaly_capture_records_total){job="api", source="hdfs_replay"} = 900
+sum by (job, source) (log_anomaly_capture_records_total){job="api", source="k8s_live"} = 100
+sum by (job, reason) (log_anomaly_capture_dropped_total){job="api", reason="buffer_failed"} = 0
+sum by (job, reason) (log_anomaly_capture_dropped_total){job="api", reason="buffer_full"} = 0
+sum by (job, reason) (log_anomaly_capture_dropped_total){job="api", reason="features_failed"} = 0
+sum by (job, reason) (log_anomaly_capture_dropped_total){job="api", reason="write_failed"} = 600
+sum by (job, stage) (log_anomaly_capture_errors_total){job="api", stage="features"} = 0
+sum by (job, stage) (log_anomaly_capture_errors_total){job="api", stage="write"} = 13
+sum by (job) (increase(log_anomaly_capture_dropped_total[5m])){job="api"} = 602.8
+## alerts
+ALERTS{alertname="CaptureFailing", alertstate="firing", job="api", severity="warning"} = 1
+
+### the API log (the first 2 of its "write failed" warnings; the capture never logs raw lines)
+
+2026-12-10 21:35:22,793 WARNING log_anomaly.api: capture: write failed, 50 records dropped: Could not connect to the endpoint URL: "http://objectstore:8333/capture/source%3Dhdfs_replay/date%3D2026-12-10/hour%3D21/20261210T213500-6e91b030942d-ea6781e95da0.jsonl"
+2026-12-10 21:35:30,812 WARNING log_anomaly.api: capture: write failed, 50 records dropped: Could not connect to the endpoint URL: "http://objectstore:8333/capture/source%3Dhdfs_replay/date%3D2026-12-10/hour%3D21/20261210T213501-6e91b030942d-ea6781e95da0.jsonl"
+
+### Prometheus after the resolution (21:42)
+
+# Prometheus instant queries at 2026-12-10 21:42:40 UTC
+## capture
+sum by (job, source) (log_anomaly_capture_records_total){job="api", source="hdfs_replay"} = 1.1e+04
+sum by (job, source) (log_anomaly_capture_records_total){job="api", source="k8s_live"} = 100
+sum by (job, reason) (log_anomaly_capture_dropped_total){job="api", reason="buffer_failed"} = 0
+sum by (job, reason) (log_anomaly_capture_dropped_total){job="api", reason="buffer_full"} = 0
+sum by (job, reason) (log_anomaly_capture_dropped_total){job="api", reason="features_failed"} = 0
+sum by (job, reason) (log_anomaly_capture_dropped_total){job="api", reason="write_failed"} = 1001
+sum by (job, stage) (log_anomaly_capture_errors_total){job="api", stage="features"} = 0
+sum by (job, stage) (log_anomaly_capture_errors_total){job="api", stage="write"} = 22
+sum by (job) (increase(log_anomaly_capture_dropped_total[5m])){job="api"} = 0
+## alerts
+ALERTS  -> (no data)
