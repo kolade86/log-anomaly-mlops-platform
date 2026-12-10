@@ -1,0 +1,5 @@
+[core]
+    remote = objectstore
+['remote "objectstore"']
+    url = s3://dvc
+    endpointurl = http://localhost:8333

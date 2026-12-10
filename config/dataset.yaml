@@ -1,0 +1,21 @@
+# Source of the raw data: Loghub HDFS_v1 (He et al.), CC BY 4.0.
+source:
+  zenodo_record: 8196385
+  file_name: HDFS_v1.zip
+  url: https://zenodo.org/records/8196385/files/HDFS_v1.zip?download=1
+  api_url: https://zenodo.org/api/records/8196385
+
+# Archive members we keep (paths inside the zip). Each is extracted to
+# data/raw/<file name>. Everything else in the archive is ignored.
+keep:
+  - HDFS.log
+  - preprocessed/anomaly_label.csv
+
+paths:
+  download_dir: data/download
+  raw_dir: data/raw
+  manifest: config/dataset-manifest.json
+
+# HDFS.log's line count, checked when the manifest is written.
+expected_lines:
+  HDFS.log: 11175629

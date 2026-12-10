@@ -1,0 +1,108 @@
+Stage 1 end-to-end run, 10 Dec 2026 (Windows 11, Git Bash, Docker Desktop
+29.10.1, Compose v5.8.1, Python 3.12.10, DVC 3.67.1). Trimmed output.
+
+== 1. Object store
+$ docker compose up -d --wait
+ Container log-anomaly-objectstore-1 Healthy
+$ docker compose ps
+log-anomaly-objectstore-1 Up (healthy) 127.0.0.1:8333->8333/tcp
+$ scripts/create_bucket.sh
+created bucket dvc
+bucket dvc created
+$ scripts/create_bucket.sh          # repeatable
+bucket dvc already exists
+
+== 2. Download and verify
+$ python -m log_anomaly.data.download --write-manifest     # once, to pin the checksums
+Zenodo publishes HDFS_v1.zip: 186645559 bytes, md5 76a24b4d9a6164d543fb275f89773260
+data/download/HDFS_v1.zip: missing; downloading
+      1.0 MB    0%  ...  186.6 MB  100%
+HDFS_v1.zip contains:
+   1,577,982,906  HDFS.log
+               0  preprocessed/
+      18,637,554  preprocessed/anomaly_label.csv
+      53,099,247  preprocessed/Event_occurrence_matrix.csv
+     125,412,805  preprocessed/Event_traces.csv
+           1,607  preprocessed/HDFS.log_templates.csv
+      52,907,681  preprocessed/HDFS.npz
+           1,347  README.md
+extracted HDFS.log -> data/raw/HDFS.log
+extracted preprocessed/anomaly_label.csv -> data/raw/anomaly_label.csv
+wrote config/dataset-manifest.json
+$ python -m log_anomaly.data.download
+data/raw: all files present and valid; nothing to do
+
+== 3. DVC
+$ dvc add data/raw
+$ dvc repro                          # 1 min 36 s
+Running stage 'split':
+> python -m log_anomaly.data.split
+Generating lock file 'dvc.lock'
+$ dvc push                           # 32 s
+8 files pushed
+
+The split was then run a second time, after summary.json was changed to be
+written with LF endings on every OS (it had CRLF on Windows). Steps 3 to 6
+below are from that second run. The three logs and blocks.csv had the same
+SHA-256 in both runs; only summary.json changed.
+
+$ dvc repro                          # second run: 41 s
+Running stage 'split':
+Updating lock file 'dvc.lock'
+$ dvc push                           # only the new summary.json
+1 file pushed
+
+== 4. Checksums before: see checksums-before.txt
+
+== 5. Clean the laptop (default mode)
+$ scripts/clean_local.sh
+  Restorable with dvc pull or the download (removed by default):
+    data/download          -        (already removed by the first clean)
+    data/raw               1.5G
+    data/splits            1.6G
+    .dvc/cache             3.0G
+    .dvc/tmp               6.0K
+  Docker (removed only with --all):
+    volume log-anomaly_objectstore-data 379.5MB
+    image chrislusf/seaweedfs:4.57 819MB
+Delete the restorable paths above? [y/N] y
+removed data/raw
+removed data/splits
+removed .dvc/cache
+removed .dvc/tmp
+Done.
+$ ls data data/splits                # only Git's files are left
+data: .gitignore  raw.dvc  splits/
+data/splits: .gitignore
+
+== 6. Restore and compare
+$ dvc pull                           # 25 s
+8 files fetched and 7 files added
+$ sha256sum ... > checksums-after.txt
+$ diff checksums-before.txt checksums-after.txt
+(no differences: 7 of 7 files identical)
+$ dvc status
+Data and pipelines are up to date.
+$ python -m log_anomaly.data.download
+data/raw: all files present and valid; nothing to do
+
+== 7. Sizes
+$ du -sh data/raw data/splits .dvc/cache
+1.5G    data/raw
+1.6G    data/splits
+3.0G    .dvc/cache
+$ docker system df                   # totals include other projects' images and build cache
+TYPE            TOTAL     ACTIVE    SIZE      RECLAIMABLE
+Images          2         1         7.644GB   6.825GB (89%)
+Containers      1         1         0B        0B
+Local Volumes   2         1         427.3MB   47.83MB (11%)
+Build Cache     263       0         20.68GB   20.68GB
+This project's share: the image chrislusf/seaweedfs:4.57 (819 MB) and the
+volume log-anomaly_objectstore-data (379.5 MB, holding 3.1 GB of pushed data;
+SeaweedFS compresses text when it stores it).
+
+$ echo n | scripts/clean_local.sh --all
+WARNING: --all also deletes the object store and its image. Everything
+pushed with dvc push is lost, and the data must be downloaded again.
+... [y/N] n
+Nothing deleted.

@@ -1,0 +1,28 @@
+# Local S3-compatible object store for DVC (SeaweedFS, single process).
+# Credentials come from .env (copy .env.example). The S3 API is published on
+# the loopback interface only.
+name: log-anomaly
+
+services:
+  objectstore:
+    image: chrislusf/seaweedfs:4.57
+    command: ["mini", "-dir=/data"]
+    environment:
+      # SeaweedFS turns these into a static admin S3 identity.
+      AWS_ACCESS_KEY_ID: ${OBJECTSTORE_ACCESS_KEY:?set OBJECTSTORE_ACCESS_KEY in .env}
+      AWS_SECRET_ACCESS_KEY: ${OBJECTSTORE_SECRET_KEY:?set OBJECTSTORE_SECRET_KEY in .env}
+    ports:
+      - "127.0.0.1:8333:8333"
+    volumes:
+      - objectstore-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8333/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+
+volumes:
+  objectstore-data:
+    name: log-anomaly_objectstore-data

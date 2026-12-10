@@ -6,8 +6,9 @@ __pycache__/
 .ruff_cache/
 *.egg-info/
 
-# Local data and MLflow output (never committed)
-data/
+# Local data: the download stays ignored; DVC writes data/.gitignore for
+# data/raw and data/splits, so its .dvc pointer files can be tracked.
+/data/download/
 mlruns/
 mlartifacts/
 

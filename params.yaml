@@ -1,0 +1,4 @@
+split:
+  train: 0.60    # earliest 60% of blocks, by first-seen time
+  heldout: 0.25  # next 25%: replayed through the live API
+  # the remaining 15% is the CT slice, published later as a new data version

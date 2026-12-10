@@ -1,0 +1,44 @@
+{
+  "params": {
+    "train": 0.6,
+    "heldout": 0.25,
+    "ct": 0.15
+  },
+  "total": {
+    "lines": 11175629,
+    "blocks": 575061,
+    "anomalies": 16838
+  },
+  "dropped_lines": {
+    "no_block_id": 0,
+    "no_timestamp": 0
+  },
+  "unlabelled_blocks": 0,
+  "labelled_blocks_not_in_log": 0,
+  "splits": {
+    "train": {
+      "lines": 7286422,
+      "blocks": 345036,
+      "anomalies": 11158,
+      "anomaly_rate": 0.032339,
+      "first_seen_from": "2008-11-09 20:35:18",
+      "first_seen_to": "2008-11-11 04:17:26"
+    },
+    "heldout": {
+      "lines": 2540827,
+      "blocks": 143765,
+      "anomalies": 4564,
+      "anomaly_rate": 0.031746,
+      "first_seen_from": "2008-11-11 04:17:26",
+      "first_seen_to": "2008-11-11 08:33:10"
+    },
+    "ct": {
+      "lines": 1348380,
+      "blocks": 86260,
+      "anomalies": 1116,
+      "anomaly_rate": 0.012938,
+      "first_seen_from": "2008-11-11 08:33:10",
+      "first_seen_to": "2008-11-11 11:04:13"
+    }
+  }
+}

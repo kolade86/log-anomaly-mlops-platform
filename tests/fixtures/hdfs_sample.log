@@ -1,0 +1,10 @@
+081109 203615 148 INFO dfs.DataNode$PacketResponder: PacketResponder 1 for block blk_38865049064139660 terminating
+081109 203518 143 INFO dfs.DataNode$DataXceiver: Receiving block blk_-1608999687919862906 src: /10.250.19.102:54106 dest: /10.250.19.102:50010
+081109 204005 35 INFO dfs.FSNamesystem: BLOCK* NameSystem.addStoredBlock: blockMap updated: 10.251.73.220:50010 is added to blk_7128370237687728475 size 67108864
+081109 204106 29 INFO dfs.FSNamesystem: BLOCK* ask 10.250.14.224:50010 to delete  blk_7128370237687728475 blk_38865049064139660
+081109 204200 19 INFO dfs.DataNode: Starting DataNode with no block in this line
+081111 093000 13 INFO dfs.DataNode$PacketResponder: Received block blk_1000000000000000001 of size 67108864 from /10.251.42.84
+081110 101500 21 INFO dfs.DataNode$DataXceiver: Receiving block blk_3587508140051953248 src: /10.251.111.130:41380 dest: /10.251.111.130:50010
+081111 093000 22 INFO dfs.DataNode$DataXceiver: Receiving block blk_-5009020203888190378 src: /10.251.39.144:39104 dest: /10.251.39.144:50010
+081111 101010 31 INFO dfs.DataNode$PacketResponder: PacketResponder 2 for block blk_-1608999687919862906 terminating
+081110 120000 40 INFO dfs.DataNode$PacketResponder: PacketResponder 0 for block blk_38865049064139660 terminating
