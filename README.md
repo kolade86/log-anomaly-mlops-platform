@@ -19,7 +19,7 @@ rollback, and monitoring against SLOs.
 | 5 | Airflow DAG | done ([evidence](docs/results/2026-12-10-stage5-airflow/); run-or-skip fix: [evidence](docs/results/2026-12-10-pipeline-run-or-skip/)) |
 | 6 | FastAPI `/detect`, `/health`, `/metrics` | done ([evidence](docs/results/2026-12-10-stage6-api/)) |
 | 7 | Monitoring locally: Prometheus, Grafana, Evidently | done ([evidence](docs/results/2026-12-10-stage7-monitoring/)) |
-| 8 | Local Kubernetes rehearsal: Argo CD, Helm for MLflow and Airflow | planned |
+| 8 | Local Kubernetes rehearsal: Argo CD, Helm for MLflow and Airflow | done ([evidence](docs/results/2026-12-11-stage8-kind-gitops/)) |
 | 9 | Terraform AWS layer + Argo CD bootstrap | planned |
 | 10 | Security: Pod Identity, Secrets Manager + ESO | planned |
 | 11 | App CD: image deployed by digest | planned |
@@ -192,8 +192,8 @@ resolve_ref → check_already_done → split → parse → features → train �
   stage runs is decided before anything is downloaded, from `dvc status` and
   `dvc.lock`: a changed code or params dependency, a changed command, or an
   input an upstream stage just changed makes it run; otherwise it's skipped.
-  The run's log lists the reasons. Tasks share no filesystem, ready for the
-  KubernetesExecutor.
+  The run's log lists the reasons. Tasks share no filesystem, so on Kubernetes
+  each runs in its own pod (see [Run on local Kubernetes](#run-on-local-kubernetes)).
 - **The train stage depends only on the code the model ships** (patterns,
   parsing, features, the pyfunc wrapper), the packaging and the training code;
   changing the API, registry or orchestration code retrains nothing.
@@ -369,6 +369,72 @@ python scripts/replay.py --blocks 5000 --port 8001
 docker compose --profile compare stop api-v7
 ```
 
+## Run on local Kubernetes
+
+A rehearsal of EKS on [kind](https://kind.sigs.k8s.io/): the whole platform runs in a
+local cluster, **installed from Git by Argo CD**. Only the object store and Postgres stay
+in compose, standing in for S3 and RDS. Needs kind, kubectl and Helm.
+
+```bash
+scripts/kind_up.sh --wait          # compose objectstore + postgres, the cluster, our images,
+                                   # the Secrets (from .env), Argo CD, then the root app;
+                                   # waits until every Application is Synced and Healthy
+                                   # (about 11 min from scratch, 7 of them loading images)
+scripts/kind_ports.sh              # port-forwards the UIs to 127.0.0.1 (Ctrl-C stops them;
+                                   # re-run it after a rollout replaces a pod it forwards to)
+scripts/kind_down.sh               # deletes the cluster only; the registry, runs and data stay
+                                   # in compose's Postgres and object store
+```
+
+`TARGET_REVISION=<branch>` makes Argo CD follow a branch instead of `main`.
+
+| UI | Address | Login |
+|---|---|---|
+| Argo CD | http://127.0.0.1:8081 | admin / `scripts/kind_ports.sh --argocd-password` |
+| MLflow | http://127.0.0.1:5000 | |
+| Airflow | http://127.0.0.1:8080 | admin / `AIRFLOW_ADMIN_PASSWORD` |
+| Grafana | http://127.0.0.1:3000 | admin / `GRAFANA_ADMIN_PASSWORD` |
+| Prometheus | http://127.0.0.1:9090 | |
+| API, monitor | http://127.0.0.1:8000, :8090 | |
+
+- **Nodes sized like EKS t3.medium.** 1 control plane, 4 `platform` workers and 1
+  `training` worker (tainted: only the training tasks go there). Each worker's kubelet
+  reserves the rest of the laptop, leaving a t3.medium's allocatable (3,309 Mi, 1.93
+  CPU), so a pod that wouldn't fit on EKS stays Pending here too.
+  ([deploy/kind/gen_config.py](deploy/kind/gen_config.py))
+- **GitOps.** `kind_up.sh` installs only Argo CD and one root Application
+  ([deploy/argocd/apps/](deploy/argocd/apps/)); Argo CD installs the rest in sync waves
+  and keeps it as Git says (prune, self-heal): Argo Rollouts, metrics-server, a lean
+  kube-prometheus-stack (our rules as PrometheusRules, our dashboards, ServiceMonitors for
+  the API and the monitor), MLflow ([our chart](deploy/charts/mlflow/), 2 workers, no job
+  runner), Airflow (the official chart, KubernetesExecutor) and our apps
+  ([deploy/charts/log-anomaly/](deploy/charts/log-anomaly/): the API pinned to a model
+  version, the monitor). Every chart and third-party image is pinned (images by digest).
+- **No secrets in Git.** `kind_up.sh` creates the Kubernetes Secrets from `.env`, and puts
+  the repo URL into the root app (stage 10 moves to Secrets Manager and External Secrets).
+- **The external services** are `postgres.external` and `objectstore.external`
+  (ExternalName Services); the compose containers join kind's Docker network.
+- **Our images** are built from the commit that last changed an image input and loaded
+  into the nodes (`scripts/kind_images.sh build | pin | load`); the values files pin
+  that tag, so Git says exactly what runs.
+- **Training tasks run as pods on the training node**, from a slim **pipeline** image
+  (1.6 GB, against 3.3 GB for the Airflow image): a minimal Airflow, the same version as
+  the scheduler's (one `AIRFLOW_VERSION` in
+  [docker/airflow/Dockerfile](docker/airflow/Dockerfile) builds both), plus the
+  pipeline's virtualenv. Finished task pods are kept, so `kubectl logs` shows a task's
+  output.
+- **The budget is checked.** `scripts/check_budget.py --rendered` (in CI) renders every
+  chart and fails on a pod without requests and limits, a pod larger than a node, or a
+  pool whose requests exceed its nodes; `--live` does the same for the running cluster.
+
+**The budget** (t3.medium: 3,309 Mi and 1,930 m allocatable per node), as rendered by
+`check_budget.py`, with one training task running:
+
+| Pool | Nodes | Memory requested | CPU requested | Memory headroom |
+|---|---|---|---|---|
+| platform | 4 | 4,864 Mi of 13,236 Mi (37%) | 1,460 m of 7,720 m | 8,372 Mi |
+| training | 1 | 1,048 Mi of 3,309 Mi (32%) | 510 m of 1,930 m | 2,261 Mi |
+
 ## Cleaning up
 
 ```bash
@@ -376,10 +442,11 @@ scripts/clean_local.sh --dry-run   # list what the project stores, with sizes
 scripts/clean_local.sh             # delete what dvc pull or the download can restore,
                                    # Airflow's logs and leftover workspaces (.airflow),
                                    # and the replay results (.replay)
-scripts/clean_local.sh --all       # also delete the Docker volumes (DVC data and capture;
-                                   # MLflow and Airflow databases; Prometheus, Alertmanager
-                                   # and Grafana) and images, the Airflow, API and monitor
-                                   # images included: the data must then be downloaded again
+scripts/clean_local.sh --all       # also delete the kind cluster, the Docker volumes (DVC
+                                   # data and capture; MLflow and Airflow databases;
+                                   # Prometheus, Alertmanager and Grafana) and images (every
+                                   # log-anomaly/* image and tag, the kind node image): the
+                                   # data must then be downloaded again
 ```
 
 ## Docs

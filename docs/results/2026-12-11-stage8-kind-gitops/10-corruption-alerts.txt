@@ -1,0 +1,33 @@
+# corruption incident (a simulation): 12,000 blocks at --corrupt-rate 0.3, then 25,000 clean blocks
+corrupt replay start 14:35:16
+SIMULATION: 69061 of 229639 lines corrupted (rate 0.3)
+replay of heldout.log to http://127.0.0.1:8000/detect (source=hdfs_replay)
+  blocks read      12000 (skipped 20000; read in 2.8 s)
+  blocks scored    12000 in 240 requests, 0 failed
+  model versions   {'6': 240}
+  duration         239.1 s (50 blocks/s, 961 lines/s)
+  latency/request  p50 46 ms, p95 72 ms, p99 82 ms (max 145 ms; 50 blocks, ~957 lines per request)
+  lines            229639, unknown 69061 (30.074%)
+  live quality     12000 labelled blocks, 480 anomalies: precision 1.0000, recall 0.2854, F1 0.4441, FPR 0.0000%  (tp 137, fp 0, fn 343, tn 11520)
+corrupt replay end 14:39:19
+
+clean replay start 14:39:28
+replay of heldout.log to http://127.0.0.1:8000/detect (source=hdfs_replay)
+  blocks read      25000 (skipped 32000; read in 2.7 s)
+  blocks scored    25000 in 500 requests, 0 failed
+  model versions   {'6': 500}
+  duration         499.0 s (50 blocks/s, 956 lines/s)
+  latency/request  p50 44 ms, p95 67 ms, p99 137 ms (max 189 ms; 50 blocks, ~954 lines per request)
+  lines            476966, unknown 0 (0.000%)
+  live quality     25000 labelled blocks, 691 anomalies: precision 0.9964, recall 0.4023, F1 0.5732, FPR 0.0041%  (tp 278, fp 1, fn 413, tn 24308)
+clean replay end 14:47:51
+
+# alert states in Prometheus (polled every 10 s)
+14:35:17 prometheus: UnknownLineRateHigh=inactive FeatureDriftDetected=inactive
+14:35:47 prometheus: UnknownLineRateHigh=pending FeatureDriftDetected=inactive
+14:36:28 prometheus: UnknownLineRateHigh=pending FeatureDriftDetected=pending
+14:37:50 prometheus: UnknownLineRateHigh=firing FeatureDriftDetected=pending
+14:38:31 prometheus: UnknownLineRateHigh=firing FeatureDriftDetected=firing
+14:43:48 prometheus: UnknownLineRateHigh=inactive FeatureDriftDetected=firing
+14:55:21 prometheus: UnknownLineRateHigh=inactive FeatureDriftDetected=inactive
+drift share after the corrupted records left the 15-minute window: 0.130 (threshold 0.2)

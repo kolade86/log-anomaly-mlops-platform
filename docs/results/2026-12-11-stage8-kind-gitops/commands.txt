@@ -1,0 +1,35 @@
+# Stage 8, in order (Git Bash, repo root). Compose runs only objectstore and postgres.
+
+# Part A: the cluster, Argo CD and the platform
+scripts/kind_images.sh build && scripts/kind_images.sh pin   # tag = last image-input commit; commit, push
+TARGET_REVISION=feat/stage8-kind-gitops scripts/kind_up.sh --wait
+scripts/kind_ports.sh &                                       # the UIs on 127.0.0.1
+python scripts/replay.py --port 8000 --blocks 2000 --compare-model artifacts/model --compare-blocks 200
+kubectl -n log-anomaly delete deployment api                  # self-heal
+kubectl -n log-anomaly scale deploy/api --replicas=3          # self-heal
+# Git: deploy/charts/log-anomaly/values-kind.yaml api.replicas: 2; commit, push
+# Git: monitor resources 3500Mi; commit, push; kubectl describe the Pending pod; git revert, push
+python scripts/check_budget.py --live && kubectl top nodes && kubectl top pods -A
+# the monitor's memory: two one-off pods (images 0.1.0 and the current one), MONITOR_WINDOW=259200,
+# then /proc/1/status VmHWM after the first cycle
+
+# Part B: the pipeline on the KubernetesExecutor
+scripts/kind_images.sh build && scripts/kind_images.sh pin && scripts/kind_images.sh load
+kubectl -n airflow exec deploy/airflow-scheduler -c scheduler -- airflow dags trigger \
+  log_anomaly_training -r k8s-force-train-3 -c '{"git_ref": "feat/stage8-kind-gitops", "force_train": true}'
+kubectl -n airflow get pods -o wide -l dag_id=log_anomaly_training
+kubectl -n airflow exec deploy/airflow-scheduler -c scheduler -- airflow dags trigger \
+  log_anomaly_training -r k8s-force-train-again -c '{"git_ref": "feat/stage8-kind-gitops", "force_train": true}'
+
+# monitoring on the cluster
+curl -s 127.0.0.1:9090/api/v1/targets; curl -s 127.0.0.1:9090/api/v1/rules
+python scripts/replay.py --port 8000 --blocks 12000 --skip 20000 --rate 1 --corrupt-rate 0.3
+python scripts/replay.py --port 8000 --blocks 25000 --skip 32000 --rate 1
+curl -s 127.0.0.1:9090/api/v1/alerts                          # every 10 s
+kubectl -n log-anomaly logs deploy/monitor | grep '"alertname"'   # the receiver's deliveries
+# Git: api.replicas: 0; commit, push; ApiDown fires; git revert, push; it resolves
+
+# rebuild, not restore
+scripts/kind_down.sh
+TARGET_REVISION=feat/stage8-kind-gitops scripts/kind_up.sh --wait
+python scripts/check_budget.py --live && kubectl top nodes && kubectl top pods -A

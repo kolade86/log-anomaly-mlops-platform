@@ -1,0 +1,7 @@
+# commit 4b60800: deploy/charts/log-anomaly/values-kind.yaml api.replicas: 2 (no kubectl)
+pushed 4b60800 at 13:26:28
+2 ready after 101 s
+NAME                   READY   STATUS    RESTARTS   AGE     IP           NODE                  NOMINATED NODE   READINESS GATES
+api-5554f75d8d-kn9x9   1/1     Running   0          12s     10.244.1.7   log-anomaly-worker    <none>           <none>
+api-5554f75d8d-vgksg   1/1     Running   0          2m14s   10.244.5.8   log-anomaly-worker3   <none>           <none>
+4b60800a5a1f39b3b9e39ed27d88cec60e9f9799

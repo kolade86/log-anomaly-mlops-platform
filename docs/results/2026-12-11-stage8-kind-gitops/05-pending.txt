@@ -1,0 +1,21 @@
+# commit b0d52a4: monitor requests/limits 3500Mi (> 3,309 Mi allocatable)
+pushed b0d52a4 at 13:28:22
+pending after 103 s
+NAME                       READY   STATUS    RESTARTS   AGE     IP           NODE                  NOMINATED NODE   READINESS GATES
+api-5554f75d8d-kn9x9       1/1     Running   0          2m14s   10.244.1.7   log-anomaly-worker    <none>           <none>
+api-5554f75d8d-vgksg       1/1     Running   0          4m16s   10.244.5.8   log-anomaly-worker3   <none>           <none>
+monitor-84f55898b8-rpskk   0/1     Pending   0          7s      <none>       <none>                <none>           <none>
+Events:
+  Type     Reason            Age   From               Message
+  ----     ------            ----  ----               -------
+  Warning  FailedScheduling  7s    default-scheduler  0/6 nodes are available: 2 node(s) had untolerated taint(s), 4 Insufficient memory. preemption: 0/6 nodes are available: 6 Preemption is not helpful for scheduling.
+NAME          SYNC STATUS   HEALTH STATUS
+log-anomaly   Synced        Progressing
+
+# commit b8a9d65: reverted in Git
+pushed b8a9d65 at 13:30:20
+healthy after 71 s
+NAME                       READY   STATUS    RESTARTS   AGE     IP           NODE                  NOMINATED NODE   READINESS GATES
+api-5554f75d8d-kn9x9       1/1     Running   0          3m35s   10.244.1.7   log-anomaly-worker    <none>           <none>
+api-5554f75d8d-vgksg       1/1     Running   0          5m37s   10.244.5.8   log-anomaly-worker3   <none>           <none>
+monitor-6c89bf5cc9-5fpfm   1/1     Running   0          13s     10.244.2.7   log-anomaly-worker4   <none>           <none>

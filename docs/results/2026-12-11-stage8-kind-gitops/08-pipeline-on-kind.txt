@@ -1,0 +1,70 @@
+# The DAG on kind: KubernetesExecutor, one pod per task, image log-anomaly/pipeline, the
+# training node (log-anomaly-worker5, pool=training, tainted). Trigger:
+#   airflow dags trigger log_anomaly_training -r <run> -c '{"git_ref": "feat/stage8-kind-gitops", "force_train": true}'
+
+## k8s-force-train (image a6d08445d084): failed at resolve_ref, 124.4 s
+The task pod ran on log-anomaly-worker5 and failed on import:
+  ModuleNotFoundError: No module named 'psycopg2'
+Airflow core builds its (unused) metadata-DB engine from the chart's SQL_ALCHEMY_CONN on
+import; a second try showed it also needs asyncpg. Fix: the postgres provider in the
+pipeline image (commit 2498503, image 2498503427fb).
+
+## k8s-force-train-2 (image 2498503427fb): failed at split, 25.4 s
+  resolve_ref and check_already_done succeeded on worker5; split:
+  $ dvc status split --json  (exit 255)
+  ERROR: unexpected error - [Errno 30] Read-only file system: '/var/tmp/dvc'
+  -> AirflowFailException (PermanentError: no retry, as designed)
+DVC's site cache is /var/tmp/dvc; the task pods' root filesystem is read-only. Fix: an
+emptyDir at /var/tmp (commit f4b262f, values only).
+
+## k8s-force-train-3 (commit f4b262f): success
+run k8s-force-train-3: success
+  split                success     2.5 s
+  parse                success     2.5 s
+  train                success     21.5 s
+  summary              success     0.8 s
+  resolve_ref          success     6.1 s
+  check_already_done   success     3.2 s
+  features             success     2.5 s
+  register             success     8.7 s
+task pods:
+NAME                                               READY   STATUS      RESTARTS   AGE   IP            NODE                  NOMINATED NODE   READINESS GATES
+log-anomaly-training-check-already-done-mfv3d4i7   0/1     Completed   0          73s   10.244.3.9    log-anomaly-worker5   <none>           <none>
+log-anomaly-training-features-9q6b3jf2             0/1     Completed   0          56s   10.244.3.12   log-anomaly-worker5   <none>           <none>
+log-anomaly-training-parse-veoyjz6t                0/1     Completed   0          61s   10.244.3.11   log-anomaly-worker5   <none>           <none>
+log-anomaly-training-register-85ec0e80             0/1     Completed   0          26s   10.244.3.14   log-anomaly-worker5   <none>           <none>
+log-anomaly-training-resolve-ref-6hgcc692          0/1     Completed   0          82s   10.244.3.8    log-anomaly-worker5   <none>           <none>
+log-anomaly-training-split-la62tf5i                0/1     Completed   0          66s   10.244.3.10   log-anomaly-worker5   <none>           <none>
+log-anomaly-training-summary-93n1hrxu              0/1     Completed   0          14s   10.244.3.15   log-anomaly-worker5   <none>           <none>
+log-anomaly-training-train-0heu8e8o                0/1     Completed   0          50s   10.244.3.13   log-anomaly-worker5   <none>           <none>
+8
+note: commit f4b262f (feat/stage8-kind-gitops), data 0b061023, key 6311ed0d40aace1b: ran train; skipped split, parse, features: registered v8 (challenger)
+
+## the same trigger again: k8s-force-train-again
+run k8s-force-train-again: success
+  split                skipped     0.0 s
+  parse                skipped     0.0 s
+  features             skipped     0.0 s
+  train                skipped     0.0 s
+  register             skipped     0.0 s
+  resolve_ref          success     1.5 s
+  check_already_done   success     2.2 s
+  summary              success     0.6 s
+task pods:
+NAME                                               READY   STATUS      RESTARTS   AGE   IP            NODE                  NOMINATED NODE   READINESS GATES
+log-anomaly-training-check-already-done-gcdizj10   0/1     Completed   0          18s   10.244.3.17   log-anomaly-worker5   <none>           <none>
+log-anomaly-training-resolve-ref-ebwqbdzt          0/1     Completed   0          22s   10.244.3.16   log-anomaly-worker5   <none>           <none>
+log-anomaly-training-summary-hw5e3x6w              0/1     Completed   0          10s   10.244.3.18   log-anomaly-worker5   <none>           <none>
+note: commit f4b262f (feat/stage8-kind-gitops), data 0b061023, key 6311ed0d40aace1b: already processed: registered (run b1f6c27d)
+
+## the registry after the runs (v6 not promoted)
+aliases {'challenger': '8', 'champion': '6'}
+v8 run b1f6c27d gate pass {'pipeline_key': '6311ed0d40aace1b', 'airflow_dag_run_id': 'k8s-force-train-3', 'git_ref': 'feat/stage8-kind-gitops'}
+heldout f1 0.5362273579013116
+
+## run times, DAG run start to end
+| run | kind (task pods) | compose (stage 5, LocalExecutor) |
+|---|---|---|
+| a run that trains (split, parse, features skipped as current; train forced) | k8s-force-train-3: 73.1 s | s2r-train: 58.0 s |
+| already processed | k8s-force-train-again: 16.4 s | s2r-idempotent: 6.9 s |
+Each task pays a pod start on kind (about 5 s: schedule, container start, Airflow import).

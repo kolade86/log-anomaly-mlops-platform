@@ -1,0 +1,15 @@
+# kind_up.sh from scratch, TARGET_REVISION=feat/stage8-kind-gitops (Part A, image tag 3dae7923a8ed)
+start 13:13:32
+end 13:24:42 rc=0
+== external services: objectstore and postgres (compose) (0 s)
+== cluster log-anomaly (1 s)
+== our images (52 s)
+== namespaces and secrets (from .env) (480 s)
+== Argo CD 10.20.9 (484 s)
+== root Application: deploy/argocd/apps at feat/stage8-kind-gitops (kind) (545 s)
+== waiting until every Application is Synced and Healthy (545 s)
+== done (670 s)
+
+# Argo CD Applications at the end
+all 9 Synced Healthy (root, platform-base, metrics-server, argo-rollouts, kube-prometheus-stack, mlflow, airflow, log-anomaly, log-anomaly-monitoring)
+kube-prometheus-stack was Degraded from 13:23:31 to 13:24:13 during its first sync (Prometheus and Alertmanager pods starting), then Healthy

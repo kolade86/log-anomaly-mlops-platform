@@ -1,0 +1,20 @@
+# Prometheus on kind (port-forward 127.0.0.1:9090), API at 2 replicas
+== targets (job, health)
+  api                                      up     2
+  coredns                                  up     2
+  kube-prometheus-stack-alertmanager       up     2
+  kube-prometheus-stack-grafana            up     1
+  kube-prometheus-stack-operator           up     1
+  kube-prometheus-stack-prometheus         up     2
+  kube-state-metrics                       up     1
+  kubelet                                  up     18
+  monitor                                  up     1
+  node-exporter                            up     6
+== our rule groups
+  log_anomaly_data_and_model       3 rules, health {'ok'}
+  log_anomaly_pipeline_health      2 rules, health {'ok'}
+  log_anomaly_service              4 rules, health {'ok'}
+  log_anomaly_api                  9 rules, health {'ok'}
+  thresholds                       6 rules, health {'ok'}
+== firing/pending alerts
+   Watchdog firing

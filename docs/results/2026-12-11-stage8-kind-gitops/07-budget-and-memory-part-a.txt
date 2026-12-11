@@ -1,0 +1,128 @@
+# Part A: check_budget.py --live, kubectl top (API at 2 replicas, MLflow 512Mi request)
+node                         pool          pods         cpu requested          memory requested
+log-anomaly-control-plane    control-plane   10     960m / 1930m  50%    314 Mi / 3,309 Mi   9%
+log-anomaly-worker           platform         6     570m / 1930m  30%  1,130 Mi / 3,309 Mi  34%
+log-anomaly-worker2          platform         8     400m / 1930m  21%  1,242 Mi / 3,309 Mi  38%
+log-anomaly-worker3          platform         9     570m / 1930m  30%  1,402 Mi / 3,309 Mi  42%
+log-anomaly-worker4          platform         7     320m / 1930m  17%  1,034 Mi / 3,309 Mi  31%
+log-anomaly-worker5          training         3     110m / 1930m   6%     74 Mi / 3,309 Mi   2%
+
+pool      nodes          cpu requested           memory requested  headroom
+platform      4    1860m /   7720m  24%   4,808 Mi / 13,236 Mi  36%  8,428 Mi
+training      1     110m /   1930m   6%      74 Mi /  3,309 Mi   2%  3,235 Mi
+
+budget: OK
+rc=0
+
+NAME                        CPU(cores)   CPU%   MEMORY(bytes)   MEMORY%
+log-anomaly-control-plane   202m         10%    1773Mi          53%
+log-anomaly-worker          128m         6%     2339Mi          70%
+log-anomaly-worker2         100m         5%     1760Mi          53%
+log-anomaly-worker3         96m          4%     2414Mi          72%
+log-anomaly-worker4         791m         40%    3111Mi          94%
+log-anomaly-worker5         29m          1%     234Mi           7%
+
+NAMESPACE            NAME                                                        CPU(cores)   MEMORY(bytes)
+kube-system          kube-apiserver-log-anomaly-control-plane                    88m          960Mi
+mlflow               mlflow-77f8c9478b-r4m4p                                     9m           830Mi
+log-anomaly          monitor-6c89bf5cc9-5fpfm                                    867m         763Mi
+airflow              airflow-scheduler-666b6dbc8-8k782                           28m          474Mi
+monitoring           kube-prometheus-stack-grafana-85b6fb6f8b-pwthj              14m          420Mi
+argocd               argocd-application-controller-0                             49m          346Mi
+airflow              airflow-api-server-5b997dc459-gtmzq                         3m           258Mi
+log-anomaly          api-5554f75d8d-vgksg                                        4m           247Mi
+airflow              airflow-dag-processor-847fb8d45f-59v8d                      18m          234Mi
+log-anomaly          api-5554f75d8d-kn9x9                                        3m           224Mi
+monitoring           prometheus-kube-prometheus-stack-prometheus-0               19m          170Mi
+kube-system          etcd-log-anomaly-control-plane                              37m          129Mi
+argocd               argocd-repo-server-574976b5b-dp5s7                          19m          87Mi
+kube-system          kube-controller-manager-log-anomaly-control-plane           21m          83Mi
+kube-system          kube-scheduler-log-anomaly-control-plane                    7m           40Mi
+argocd               argocd-server-7d6568bf74-h6ch2                              2m           37Mi
+kube-system          kube-proxy-tkqd2                                            2m           36Mi
+kube-system          kube-proxy-mhbjv                                            2m           30Mi
+kube-system          kube-proxy-t7fdw                                            2m           29Mi
+kube-system          kube-proxy-xmnxq                                            2m           29Mi
+kube-system          kindnet-zkknr                                               3m           29Mi
+kube-system          kindnet-sms8s                                               1m           27Mi
+kube-system          kube-proxy-ptrbz                                            2m           27Mi
+kube-system          kube-proxy-x9twz                                            2m           27Mi
+kube-system          kindnet-pdh28                                               2m           26Mi
+monitoring           alertmanager-kube-prometheus-stack-alertmanager-0           1m           26Mi
+kube-system          kindnet-57jb4                                               1m           24Mi
+kube-system          kindnet-249kd                                               1m           23Mi
+kube-system          metrics-server-595c477994-gwhr6                             4m           23Mi
+kube-system          kindnet-2blx9                                               2m           23Mi
+kube-system          coredns-559f6c778d-mnmqg                                    2m           22Mi
+monitoring           kube-prometheus-stack-operator-65f6d4599c-vpn4k             3m           22Mi
+kube-system          coredns-559f6c778d-852hx                                    3m           22Mi
+local-path-storage   local-path-provisioner-75f7fc7dc5-fzgsb                     1m           21Mi
+monitoring           kube-prometheus-stack-kube-state-metrics-78558c5788-njkzs   3m           20Mi
+argo-rollouts        argo-rollouts-89699c6d9-8mm8k                               2m           16Mi
+argocd               argocd-redis-769bc6f6b7-mqbdm                               3m           10Mi
+monitoring           kube-prometheus-stack-prometheus-node-exporter-g9hjn        2m           9Mi
+monitoring           kube-prometheus-stack-prometheus-node-exporter-m68xg        2m           9Mi
+monitoring           kube-prometheus-stack-prometheus-node-exporter-g6rhk        2m           8Mi
+monitoring           kube-prometheus-stack-prometheus-node-exporter-hnqkm        1m           8Mi
+monitoring           kube-prometheus-stack-prometheus-node-exporter-8cxf7        2m           8Mi
+monitoring           kube-prometheus-stack-prometheus-node-exporter-vd55c        2m           8Mi
+
+# Part A, final (MLflow 768Mi/1280Mi, monitor fix): check_budget.py --live, kubectl top
+node                         pool          pods         cpu requested          memory requested
+log-anomaly-control-plane    control-plane   10     960m / 1930m  50%    314 Mi / 3,309 Mi   9%
+log-anomaly-worker           platform         6     370m / 1930m  19%  1,386 Mi / 3,309 Mi  42%
+log-anomaly-worker2          platform         8     550m / 1930m  28%  1,242 Mi / 3,309 Mi  38%
+log-anomaly-worker3          platform         7     270m / 1930m  14%    634 Mi / 3,309 Mi  19%
+log-anomaly-worker4          platform         9     670m / 1930m  35%  1,802 Mi / 3,309 Mi  54%
+log-anomaly-worker5          training         3     110m / 1930m   6%     74 Mi / 3,309 Mi   2%
+
+pool      nodes          cpu requested           memory requested  headroom
+platform      4    1860m /   7720m  24%   5,064 Mi / 13,236 Mi  38%  8,172 Mi
+training      1     110m /   1930m   6%      74 Mi /  3,309 Mi   2%  3,235 Mi
+
+budget: OK
+rc=0
+
+NAME                        CPU(cores)   CPU%   MEMORY(bytes)   MEMORY%
+log-anomaly-control-plane   174m         9%     1702Mi          51%
+log-anomaly-worker          61m          3%     2655Mi          80%
+log-anomaly-worker2         73m          3%     2256Mi          68%
+log-anomaly-worker3         87m          4%     2066Mi          62%
+log-anomaly-worker4         87m          4%     3180Mi          96%
+log-anomaly-worker5         27m          1%     207Mi           6%
+
+NAMESPACE            NAME                                                        CPU(cores)   MEMORY(bytes)
+kube-system          kube-apiserver-log-anomaly-control-plane                    53m          1002Mi
+mlflow               mlflow-677bdbd97c-2wfrk                                     6m           730Mi
+monitoring           kube-prometheus-stack-grafana-85b6fb6f8b-pwthj              23m          469Mi
+airflow              airflow-scheduler-848647bc46-p5kn7                          33m          394Mi
+airflow              airflow-api-server-7cdb8d8d6f-hqjgt                         4m           278Mi
+argocd               argocd-application-controller-0                             3m           265Mi
+log-anomaly          api-656bc68b78-6vsgw                                        3m           258Mi
+log-anomaly          api-656bc68b78-k6pvc                                        3m           256Mi
+airflow              airflow-dag-processor-74f8f79fdc-jwc6h                      22m          256Mi
+monitoring           prometheus-kube-prometheus-stack-prometheus-0               17m          236Mi
+log-anomaly          monitor-5446679c89-8c82n                                    2m           147Mi
+argocd               argocd-repo-server-574976b5b-dp5s7                          7m           109Mi
+kube-system          kube-controller-manager-log-anomaly-control-plane           18m          94Mi
+kube-system          etcd-log-anomaly-control-plane                              31m          88Mi
+argocd               argocd-server-7d6568bf74-h6ch2                              2m           58Mi
+kube-system          metrics-server-595c477994-gwhr6                             4m           58Mi
+argo-rollouts        argo-rollouts-89699c6d9-8mm8k                               2m           57Mi
+monitoring           kube-prometheus-stack-kube-state-metrics-78558c5788-njkzs   2m           41Mi
+monitoring           alertmanager-kube-prometheus-stack-alertmanager-0           1m           40Mi
+kube-system          kube-scheduler-log-anomaly-control-plane                    7m           40Mi
+monitoring           kube-prometheus-stack-operator-65f6d4599c-vpn4k             2m           36Mi
+
+# pod memory per node (sum of kubectl top pods) and the node's own anonymous memory / file cache
+log-anomaly-control-plane    pods use  1355 Mi of 3,309 Mi allocatable (41%)
+log-anomaly-worker           pods use  1449 Mi of 3,309 Mi allocatable (44%)
+log-anomaly-worker2          pods use   752 Mi of 3,309 Mi allocatable (23%)
+log-anomaly-worker3          pods use   609 Mi of 3,309 Mi allocatable (18%)
+log-anomaly-worker4          pods use  1324 Mi of 3,309 Mi allocatable (40%)
+log-anomaly-worker5          pods use    56 Mi of 3,309 Mi allocatable (2%)
+worker node anon 1216 Mi, file cache 1913 Mi
+worker2 node anon 667 Mi, file cache 1752 Mi
+worker3 node anon 518 Mi, file cache 1994 Mi
+worker4 node anon 1132 Mi, file cache 2368 Mi
+worker5 node anon 123 Mi, file cache 87 Mi

@@ -1,0 +1,42 @@
+# monitor memory, the same 3-day window (65,249 records), one-off pods with the deployment's settings
+# before: log-anomaly/monitor:0.1.0 (stage 7 code); after: log-anomaly/monitor:70b299097630 (arrays + reference sampled on the Arrow table)
+# VmHWM = the process's peak resident memory; the cgroup peak also counts file cache
+== memtest-before (log-anomaly/monitor:0.1.0)
+VmHWM: 1120040 kB
+VmRSS: 1068856 kB
+cgroup peak 1367740416, anon 1025863680, file 134414336
+cycle 31.76 s, records 65249 | drift [('6', 60049, 0.261), ('7', 5000, 0.13)] | F1 [('6', 0.6029), ('7', 0.4706)]
+== memtest-after (log-anomaly/monitor:70b299097630)
+VmHWM: 569788 kB
+VmRSS: 559320 kB
+cgroup peak 732045312, anon 483667968, file 227500032
+cycle 38.59 s, records 65249 | drift [('6', 60049, 0.261), ('7', 5000, 0.13)] | F1 [('6', 0.6029), ('7', 0.4706)]
+
+# step profile, image 3dae7923a8ed (arrays, before the reference fix): where the memory went
+start                              rss     8 MB  peak    12 MB
+imports (pandas, monitor)          rss   121 MB  peak   120 MB
+imports (evidently)                rss   285 MB  peak   297 MB
+monitor built                      rss   303 MB  peak   302 MB
+window loaded (65249 rec, 13s)     rss   397 MB  peak   396 MB
+  window frame 17 MB; (65249, 54)
+registry infos                     rss   398 MB  peak   397 MB
+labels (575061)                    rss   452 MB  peak   451 MB
+  labels series 44 MB
+reference v6 (5000 rows)           rss   811 MB  peak   810 MB
+drift v6 (60049 rows)              rss   825 MB  peak   953 MB
+reference v7 (5000 rows)           rss   825 MB  peak   953 MB
+drift v7 (5000 rows)               rss   827 MB  peak   953 MB
+full cycle                         rss   908 MB  peak   972 MB
+
+# the same profile on the stage 7 image (killed at its 2 Gi limit after the reference step: the profile ran beside the monitor process)
+start                              rss     8 MB  peak    11 MB
+imports (pandas, monitor)          rss   122 MB  peak   122 MB
+imports (evidently)                rss   286 MB  peak   300 MB
+monitor built                      rss   305 MB  peak   304 MB
+window loaded (65249 rec, 5s)      rss   629 MB  peak   628 MB
+  window frame 121 MB; (65249, 10)
+registry infos                     rss   630 MB  peak   629 MB
+labels (575061)                    rss   678 MB  peak   691 MB
+  labels series 44 MB
+reference v6 (5000 rows)           rss  1054 MB  peak  1055 MB
+command terminated with exit code 137

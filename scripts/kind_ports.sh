@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Port-forward the platform's UIs to 127.0.0.1 (Ctrl-C stops them all).
+# Port-forward the platform's UIs to 127.0.0.1 (Ctrl-C stops them all). A forward sticks
+# to the pod it started on: after a rollout replaces that pod, run this again.
 #
 #   Argo CD     http://127.0.0.1:8081   admin / scripts/kind_ports.sh --argocd-password
 #   MLflow      http://127.0.0.1:5000

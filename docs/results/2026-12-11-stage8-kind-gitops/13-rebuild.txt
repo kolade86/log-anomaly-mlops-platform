@@ -1,0 +1,90 @@
+# rebuild, not restore: kind_down.sh, then kind_up.sh --wait (TARGET_REVISION=feat/stage8-kind-gitops, commit aa4ae35, images 2498503427fb)
+== kind_down 14:56:34
+Deleting cluster "log-anomaly" ...
+Deleted nodes: ["log-anomaly-worker5" "log-anomaly-worker3" "log-anomaly-worker2" "log-anomaly-worker" "log-anomaly-worker4" "log-anomaly-control-plane"]
+kind_down took 37 s
+No kind clusters found.
+log-anomaly-objectstore-1 running
+log-anomaly-postgres-1 running
+
+== kind_up.sh
+start 14:57:14
+end 15:11:30 rc=0
+== external services: objectstore and postgres (compose) (0 s)
+== cluster log-anomaly (2 s)
+== our images (40 s)
+== namespaces and secrets (from .env) (525 s)
+== Argo CD 10.20.9 (528 s)
+== root Application: deploy/argocd/apps at feat/stage8-kind-gitops (kind) (607 s)
+== waiting until every Application is Synced and Healthy (607 s)
+== done (856 s)
+all 9 Applications Synced Healthy
+
+== after the rebuild
+runs in log-anomaly: 25
+versions: [1, 2, 3, 4, 5, 6, 7, 8]
+aliases: {'challenger': '8', 'champion': '6'}
+/health/ready 200
+/info 2498503427fb model v6 ready
+Airflow DAG runs kept in the metadata DB: 17 (latest: k8s-force-train-again)
+  blocks scored    200 in 4 requests, 0 failed
+  model versions   {'6': 4}
+  parity           200 blocks vs artifacts\model: 200 identical scores (max abs diff 0), 200 same is_anomaly
+
+# the final budget and memory
+== check_budget.py --live
+node                         pool          pods         cpu requested          memory requested
+log-anomaly-control-plane    control-plane   10     960m / 1930m  50%    314 Mi / 3,309 Mi   9%
+log-anomaly-worker           platform         8     370m / 1930m  19%  1,402 Mi / 3,309 Mi  42%
+log-anomaly-worker2          platform         7     540m / 1930m  28%  1,194 Mi / 3,309 Mi  36%
+log-anomaly-worker3          platform         6     560m / 1930m  29%  1,098 Mi / 3,309 Mi  33%
+log-anomaly-worker4          platform         9     390m / 1930m  20%  1,370 Mi / 3,309 Mi  41%
+log-anomaly-worker5          training         3     110m / 1930m   6%     74 Mi / 3,309 Mi   2%
+
+pool      nodes          cpu requested           memory requested  headroom
+platform      4    1860m /   7720m  24%   5,064 Mi / 13,236 Mi  38%  8,172 Mi
+training      1     110m /   1930m   6%      74 Mi /  3,309 Mi   2%  3,235 Mi
+
+budget: OK
+rc=0
+
+== check_budget.py --rendered --env kind (the CI check)
+pool      nodes          cpu requested           memory requested  headroom
+platform      4    1460m /   7720m  19%   4,864 Mi / 13,236 Mi  37%  8,372 Mi
+training      1     510m /   1930m  26%   1,048 Mi /  3,309 Mi  32%  2,261 Mi
+
+budget: OK
+took 13 s locally
+
+NAME                        CPU(cores)   CPU%   MEMORY(bytes)   MEMORY%
+log-anomaly-control-plane   224m         11%    1912Mi          57%
+log-anomaly-worker          91m          4%     2224Mi          67%
+log-anomaly-worker2         105m         5%     2846Mi          86%
+log-anomaly-worker3         59m          3%     1782Mi          53%
+log-anomaly-worker4         81m          4%     1566Mi          47%
+log-anomaly-worker5         29m          1%     1074Mi          32%
+
+NAMESPACE            NAME                                                        CPU(cores)   MEMORY(bytes)
+kube-system          kube-apiserver-log-anomaly-control-plane                    62m          1105Mi
+mlflow               mlflow-77b78b57f-fx7zk                                      6m           802Mi
+monitoring           kube-prometheus-stack-grafana-85b6fb6f8b-qhgdj              17m          471Mi
+airflow              airflow-scheduler-845f8787b6-8bz42                          60m          426Mi
+log-anomaly          api-669ff5d568-czmk8                                        3m           274Mi
+log-anomaly          api-669ff5d568-hjrbk                                        3m           271Mi
+airflow              airflow-dag-processor-66856dbcdc-4qs5f                      18m          248Mi
+airflow              airflow-api-server-64966f9f87-q9x2r                         3m           247Mi
+argocd               argocd-application-controller-0                             6m           210Mi
+log-anomaly          monitor-b5cb875cf-vhq6c                                     2m           187Mi
+monitoring           prometheus-kube-prometheus-stack-prometheus-0               18m          166Mi
+kube-system          etcd-log-anomaly-control-plane                              33m          107Mi
+kube-system          kube-controller-manager-log-anomaly-control-plane           21m          86Mi
+argocd               argocd-repo-server-574976b5b-ljfgv                          1m           57Mi
+kube-system          kube-scheduler-log-anomaly-control-plane                    7m           41Mi
+
+# pod memory per node (sum of kubectl top pods)
+log-anomaly-control-plane    pods use  1451 Mi of 3,309 Mi (44%)
+log-anomaly-worker           pods use  1347 Mi of 3,309 Mi (41%)
+log-anomaly-worker2          pods use  1130 Mi of 3,309 Mi (34%)
+log-anomaly-worker3          pods use   796 Mi of 3,309 Mi (24%)
+log-anomaly-worker4          pods use   528 Mi of 3,309 Mi (16%)
+log-anomaly-worker5          pods use    56 Mi of 3,309 Mi (2%)
