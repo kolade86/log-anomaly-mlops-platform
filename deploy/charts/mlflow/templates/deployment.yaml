@@ -1,0 +1,69 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mlflow
+  labels: {app.kubernetes.io/name: mlflow, app.kubernetes.io/part-of: log-anomaly}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: mlflow}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: mlflow, app.kubernetes.io/part-of: log-anomaly}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      priorityClassName: {{ .Values.priorityClassName }}
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: mlflow
+          image: "{{ .Values.image.repository }}:{{ required "image.tag is required" .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - mlflow
+            - server
+            - --host=0.0.0.0
+            - --port=5000
+            - --workers={{ .Values.workers }}
+            - --serve-artifacts
+            - --artifacts-destination={{ .Values.artifactsDestination }}
+            - --allowed-hosts={{ join "," .Values.allowedHosts }}
+          env:
+            - name: HOME
+              value: /tmp
+            - name: MLFLOW_SERVER_ENABLE_JOB_EXECUTION
+              value: {{ .Values.jobExecution | quote }}
+            - name: MLFLOW_S3_ENDPOINT_URL
+              value: {{ .Values.s3EndpointUrl }}
+            - name: AWS_DEFAULT_REGION
+              value: us-east-1  # required by boto3; on kind nothing talks to AWS
+          envFrom:
+            - secretRef: {name: {{ .Values.secretName }}}
+          ports:
+            - {name: http, containerPort: 5000}
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 1Gi}

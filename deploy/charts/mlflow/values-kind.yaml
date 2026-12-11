@@ -1,0 +1,4 @@
+image:
+  tag: "2498503427fb"  # kind-image-tag
+nodeSelector:
+  pool: platform

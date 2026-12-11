@@ -3,7 +3,7 @@ from datetime import timedelta
 
 from monitor_helpers import NOW, FakeStore, record
 
-from log_anomaly.monitoring.window import CaptureWindow, hour_prefixes
+from log_anomaly.monitoring.window import CaptureWindow, feature_names, hour_prefixes, to_frame
 
 
 def jsonl(*records) -> bytes:
@@ -37,7 +37,7 @@ def test_the_window_keeps_only_its_records_and_reads_each_object_once():
 def test_an_empty_window_is_an_empty_frame():
     store = FakeStore()
     frame = CaptureWindow(store, "capture", 900).load(NOW)
-    assert frame.empty and "features" in frame.columns
+    assert frame.empty and {"id", "source", "model_version", "is_anomaly"} <= set(frame.columns)
 
 
 def test_the_newest_records_are_kept_when_there_are_too_many():
@@ -46,3 +46,17 @@ def test_the_newest_records_are_kept_when_there_are_too_many():
               jsonl(*[record(f"blk_{i}", ago=100 - i) for i in range(10)]))  # fmt: skip
     frame = CaptureWindow(store, "capture", 900, max_records=3).load(NOW)
     assert list(frame["id"]) == ["blk_7", "blk_8", "blk_9"]
+
+
+def test_records_are_kept_as_compact_columns_not_dicts():
+    frame = to_frame(
+        [record("b1", features={"E1": 2, "n_lines": 3}), record("b2", features={"E2": 1})]
+    )
+    assert "features" not in frame.columns and "request_id" not in frame.columns
+    assert sorted(feature_names(frame)) == ["E1", "E2", "n_lines"]
+    assert all(frame[f"f.{c}"].dtype == "float32" for c in feature_names(frame))
+    assert str(frame["source"].dtype) == "category" and str(frame["ts"].dtype).startswith(
+        "datetime64"
+    )
+    assert frame["f.E2"].isna().tolist() == [True, False]  # b1 lacks E2: NaN, not 0
+    assert frame["n_lines"].tolist() == [3, 3]  # the record's own field, not the feature

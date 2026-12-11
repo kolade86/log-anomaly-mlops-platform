@@ -1,0 +1,7 @@
+# kind: the two compose containers, attached to the `kind` Docker network by
+# scripts/kind_up.sh, so CoreDNS resolves their names through Docker's DNS.
+external:
+  postgres:
+    externalName: log-anomaly-postgres-1
+  objectstore:
+    externalName: log-anomaly-objectstore-1

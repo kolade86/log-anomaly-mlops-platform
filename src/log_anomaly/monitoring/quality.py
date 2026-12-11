@@ -9,6 +9,7 @@ from pathlib import Path
 import pandas as pd
 
 from log_anomaly.monitoring import MODEL_SOURCE
+from log_anomaly.monitoring.window import FEATURE_PREFIX
 
 
 @dataclass(frozen=True)
@@ -32,13 +33,7 @@ def data_quality(
     """Per source. `expected_columns` maps a model version to its feature columns
     (a version missing from it isn't checked for missing columns)."""
     out = []
-    for source, part in records.groupby("source", sort=True):
-
-        def missing(row) -> bool:
-            expected = expected_columns.get(str(row.model_version))
-            features = row.features if isinstance(row.features, dict) else {}
-            return bool(expected) and any(c not in features for c in expected)
-
+    for source, part in records.groupby("source", sort=True, observed=True):
         out.append(
             DataQuality(
                 source=str(source),
@@ -47,10 +42,24 @@ def data_quality(
                 unknown_lines=int(part["unknown_lines"].sum()),
                 empty_groups=int((part["n_lines"] == 0).sum()),
                 oversized_groups=int((part["n_lines"] > oversized_lines).sum()),
-                missing_features_groups=int(sum(missing(r) for r in part.itertuples())),
+                missing_features_groups=_missing_features(part, expected_columns),
             )
         )
     return out
+
+
+def _missing_features(part: pd.DataFrame, expected: dict[str, tuple[str, ...]]) -> int:
+    """Records whose feature vector lacks one of its version's columns (a NaN cell)."""
+    n = 0
+    for version, rows in part.groupby("model_version", observed=True):
+        columns = [FEATURE_PREFIX + c for c in expected.get(str(version), ())]
+        if not columns:
+            continue
+        if any(c not in rows.columns for c in columns):
+            n += len(rows)
+        else:
+            n += int(rows[columns].isna().any(axis=1).sum())
+    return n
 
 
 def model_records(records: pd.DataFrame) -> pd.DataFrame:
@@ -112,7 +121,7 @@ def live_quality(
     """Per model version, on hdfs_replay records only (any others are ignored)."""
     out = []
     model = model_records(records)
-    for version, part in model.groupby("model_version", sort=True):
+    for version, part in model.groupby("model_version", sort=True, observed=True):
         truth = part["id"].map(labels)
         labelled = part[truth.notna()]
         y, pred = truth[truth.notna()].astype(int), labelled["is_anomaly"].astype(bool)

@@ -1,0 +1,11 @@
+{{- /* One PrometheusRule per rule file; the files keep promtool's format (groups:). */ -}}
+{{- range $path, $_ := .Files.Glob "prometheus/rules/*.yml" }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: log-anomaly-{{ base $path | trimSuffix ".yml" }}
+  labels: {app.kubernetes.io/part-of: log-anomaly}
+spec:
+  {{- $.Files.Get $path | nindent 2 }}
+{{- end }}

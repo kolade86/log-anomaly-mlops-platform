@@ -1,0 +1,31 @@
+{{- $_ := required "repoURL is required (the root Application sets it)" .Values.repoURL }}
+{{- $env := .Values.env }}
+{{- $c := .Values.charts }}
+# wave -3: what everything else needs (external services, priority classes)
+{{ include "app.local" (dict "root" . "name" "platform-base" "wave" -3 "namespace" "external"
+     "path" "deploy/charts/platform-base" "valueFiles" (list (printf "values-%s.yaml" $env))) }}
+---
+# wave -2: cluster add-ons and the CRDs later apps use (ServiceMonitor, PrometheusRule, Rollout)
+{{ include "app.chart" (dict "root" . "name" "metrics-server" "wave" -2 "namespace" "kube-system"
+     "chart" $c.metricsServer) }}
+---
+{{ include "app.chart" (dict "root" . "name" "argo-rollouts" "wave" -2 "namespace" "argo-rollouts"
+     "chart" $c.argoRollouts) }}
+---
+{{ include "app.chart" (dict "root" . "name" "kube-prometheus-stack" "wave" -2 "namespace" "monitoring"
+     "chart" $c.kubePrometheusStack
+     "syncOptions" (list "ServerSideApply=true")) }}
+---
+# wave -1: the tracking server and registry
+{{ include "app.local" (dict "root" . "name" "mlflow" "wave" -1 "namespace" "mlflow"
+     "path" "deploy/charts/mlflow" "valueFiles" (list (printf "values-%s.yaml" $env))) }}
+---
+# wave 0: the orchestrator, our apps, our rules and dashboards
+{{ include "app.chart" (dict "root" . "name" "airflow" "wave" 0 "namespace" "airflow"
+     "chart" $c.airflow) }}
+---
+{{ include "app.local" (dict "root" . "name" "log-anomaly" "wave" 0 "namespace" "log-anomaly"
+     "path" "deploy/charts/log-anomaly" "valueFiles" (list (printf "values-%s.yaml" $env))) }}
+---
+{{ include "app.local" (dict "root" . "name" "log-anomaly-monitoring" "wave" 0 "namespace" "monitoring"
+     "path" "monitoring") }}

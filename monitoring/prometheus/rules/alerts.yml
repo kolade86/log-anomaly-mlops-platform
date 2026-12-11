@@ -4,16 +4,21 @@
 groups:
   - name: log_anomaly_service
     rules:
+      # A target that fails to scrape (compose: a stopped container), or no API target at
+      # all (Kubernetes: with no pod running the target disappears, so `up` has no series
+      # to be 0)
       - alert: ApiDown
-        expr: up{job=~"api|api-compare"} == 0
+        expr: up{job=~"api|api-compare"} == 0 or absent(up{job="api"})
         for: 1m
         labels:
           severity: critical
         annotations:
-          summary: "The inference API ({{ $labels.instance }}) is down"
+          summary: "The inference API{{ with $labels.instance }} ({{ . }}){{ end }} is down"
           description: >-
-            Prometheus can't scrape {{ $labels.instance }} (job {{ $labels.job }}) for 1
-            minute: the process or container is not running, so /detect gets no answers.
+            {{ with $labels.instance }}Prometheus can't scrape {{ . }} (job {{ $labels.job }})
+            for 1 minute{{ else }}Prometheus has had no API target for 1 minute (no pod
+            running){{ end }}: the process or container is not running, so /detect gets no
+            answers.
 
       - alert: ApiNotReady
         expr: log_anomaly_ready == 0

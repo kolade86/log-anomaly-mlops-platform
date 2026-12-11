@@ -1,0 +1,343 @@
+"""Check the platform's resource requests against t3.medium node pools.
+
+    python scripts/check_budget.py --rendered [--env kind]   # CI: renders every app (helm)
+    python scripts/check_budget.py --live                    # the current kube context
+
+Rendered: renders the app of apps (deploy/argocd/apps) and every Application in it, the
+same charts, versions and values Argo CD uses, then sums the pods' requests per node
+pool. Live: sums the requests of the pods running in the cluster, per node and per pool.
+
+Fails (exit 1) if:
+- a container (init containers included) has no CPU or memory request, or no CPU or
+  memory limit (live: only pods deployed from Git, not the cluster's own system pods);
+- a pod requests more than one node's allocatable (it would stay Pending);
+- a pool's requests exceed its nodes' allocatable.
+
+Pools and sizes come from deploy/kind/gen_config.py: 4 platform and 1 training node,
+each with a t3.medium's allocatable (3,388,360 Ki, 1,930 m).
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import re
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+KUBE_VERSION = "1.37.0"
+API_VERSIONS = ["monitoring.coreos.com/v1", "argoproj.io/v1alpha1"]
+# kind's and Kubernetes' own pods, not deployed from Git (live mode doesn't require
+# limits on them, but counts their requests)
+SYSTEM_PODS = re.compile(
+    r"^(kube-system/(coredns|etcd|kindnet|kube-apiserver|kube-controller-manager|kube-proxy"
+    r"|kube-scheduler)-|local-path-storage/)"
+)
+
+
+def _gen_config():
+    spec = importlib.util.spec_from_file_location("gen_config", ROOT / "deploy/kind/gen_config.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+GEN = _gen_config()
+NODE_MEMORY = GEN.T3_MEDIUM_MEMORY_KI * 1024  # bytes
+NODE_CPU = GEN.T3_MEDIUM_CPU_M  # millicores
+POOLS = {"platform": GEN.PLATFORM_WORKERS, "training": GEN.TRAINING_WORKERS}
+
+
+# --- quantities -------------------------------------------------------------------
+
+_MEM = {"Ki": 2**10, "Mi": 2**20, "Gi": 2**30, "Ti": 2**40, "k": 10**3, "M": 10**6,
+        "G": 10**9, "T": 10**12, "": 1}  # fmt: skip
+
+
+def cpu_m(q) -> int:
+    q = str(q)
+    return int(q[:-1]) if q.endswith("m") else int(float(q) * 1000)
+
+
+def mem_bytes(q) -> int:
+    m = re.fullmatch(r"([0-9.]+)([KMGT]i?|k)?", str(q))
+    if not m:
+        raise ValueError(f"bad memory quantity {q!r}")
+    return int(float(m.group(1)) * _MEM[m.group(2) or ""])
+
+
+def mib(b: int) -> str:
+    return f"{b / 2**20:,.0f} Mi"
+
+
+# --- pods ---------------------------------------------------------------------------
+
+
+@dataclass
+class Pod:
+    name: str  # namespace/workload (rendered) or namespace/pod (live)
+    kind: str
+    pool: str  # platform, training, or daemon (every node it tolerates)
+    replicas: int
+    cpu: int  # effective requests: max(sum of containers, largest init container)
+    memory: int
+    transient: bool = False  # a Job: runs, then frees its requests
+    daemon_pools: tuple[str, ...] = ()
+    problems: list[str] = field(default_factory=list)
+
+
+def _resources(container: dict) -> tuple[int, int, list[str]]:
+    res = container.get("resources") or {}
+    req, lim = res.get("requests") or {}, res.get("limits") or {}
+    problems = [
+        f"container {container.get('name')}: no {kind} {what}"
+        for kind, d in (("request", req), ("limit", lim))
+        for what in ("cpu", "memory")
+        if what not in d
+    ]
+    return cpu_m(req.get("cpu", 0)), mem_bytes(req.get("memory", 0)), problems
+
+
+def pod_requests(spec: dict) -> tuple[int, int, list[str]]:
+    cpu = mem = 0
+    problems: list[str] = []
+    for c in spec.get("containers") or []:
+        c_cpu, c_mem, p = _resources(c)
+        cpu, mem, problems = cpu + c_cpu, mem + c_mem, problems + p
+    for c in spec.get("initContainers") or []:
+        c_cpu, c_mem, p = _resources(c)
+        cpu, mem, problems = max(cpu, c_cpu), max(mem, c_mem), problems + p
+    return cpu, mem, problems
+
+
+def tolerates_training(spec: dict) -> bool:
+    for t in spec.get("tolerations") or []:
+        if t.get("operator") == "Exists" and not t.get("key"):
+            return True
+        if t.get("key") == "pool" and t.get("value", "training") == "training":
+            return True
+    return False
+
+
+def target_pool(spec: dict) -> str:
+    selected = (spec.get("nodeSelector") or {}).get("pool")
+    if selected:
+        return selected
+    # untainted pods can only land on platform nodes; a pod that tolerates the taint but
+    # selects no pool could land on either: counted on platform
+    return "platform"
+
+
+# --- rendered mode ------------------------------------------------------------------
+
+
+def helm_template(args: list[str]) -> list[dict]:
+    cmd = ["helm", "template", *args, "--kube-version", KUBE_VERSION]
+    for api in API_VERSIONS:
+        cmd += ["--api-versions", api]
+    out = subprocess.run(cmd, check=True, capture_output=True, text=True, cwd=ROOT).stdout
+    return [d for d in yaml.safe_load_all(out) if isinstance(d, dict)]
+
+
+def render_apps(env: str) -> list[tuple[str, list[dict]]]:
+    root = helm_template(["root", "deploy/argocd/apps", "--set", f"env={env}",
+                          "--set", "repoURL=https://example.invalid/repo.git"])  # fmt: skip
+    # Argo CD itself: installed by the bootstrap (scripts/kind_up.sh), not from the apps
+    version = re.search(r"^ARGOCD_CHART_VERSION=(\S+)", (ROOT / "scripts/kind_up.sh").read_text(),
+                        re.M).group(1)  # fmt: skip
+    rendered = [("argocd", helm_template([
+        "argocd", "argo-cd", "--repo", "https://argoproj.github.io/argo-helm",
+        "--version", version, "-n", "argocd", "-f", f"deploy/argocd/values-{env}.yaml",
+    ]))]  # fmt: skip
+    for app in root:
+        if app.get("kind") != "Application":
+            continue
+        name, spec = app["metadata"]["name"], app["spec"]
+        ns = spec["destination"]["namespace"]
+        sources = spec.get("sources") or [spec["source"]]
+        chart = next(s for s in sources if "ref" not in s)
+        values = [
+            v.replace("$values/", "")
+            for s in sources
+            if "ref" not in s
+            for v in (s.get("helm") or {}).get("valueFiles", [])
+        ]
+        if "chart" in chart:
+            args = [name, chart["chart"], "--repo", chart["repoURL"],
+                    "--version", chart["targetRevision"], "-n", ns]  # fmt: skip
+            args += [a for v in values for a in ("-f", v)]
+        else:
+            args = [name, chart["path"], "-n", ns]
+            args += [a for v in values for a in ("-f", f"{chart['path']}/{v}")]
+        rendered.append((name, helm_template(args)))
+    return rendered
+
+
+def reloader_resources(docs: list[dict]) -> dict:
+    """The config-reloader sidecar's resources, from the operator's flags."""
+    flags = {}
+    for d in docs:
+        if d.get("kind") != "Deployment":
+            continue
+        for c in d["spec"]["template"]["spec"]["containers"]:
+            for a in c.get("args") or []:
+                m = re.fullmatch(r"--config-reloader-(cpu|memory)-(request|limit)=(.+)", a)
+                if m:
+                    flags[(m.group(1), m.group(2))] = m.group(3)
+    res: dict = {"requests": {}, "limits": {}}
+    for (what, kind), v in flags.items():
+        res["requests" if kind == "request" else "limits"][what] = v
+    return res
+
+
+def rendered_pods(env: str) -> list[Pod]:
+    pods = []
+    for app, docs in render_apps(env):
+        reloader = reloader_resources(docs)
+        for d in docs:
+            kind, meta = d.get("kind"), d.get("metadata", {})
+            name = f"{meta.get('namespace') or app}/{meta.get('name')}"
+            if kind in ("Deployment", "StatefulSet", "DaemonSet", "Job"):
+                spec = d["spec"]["template"]["spec"]
+                replicas = 1 if kind in ("DaemonSet", "Job") else d["spec"].get("replicas", 1)
+            elif kind in ("Prometheus", "Alertmanager"):  # pods the operator creates
+                spec = {
+                    "containers": [
+                        {"name": kind.lower(), "resources": d["spec"].get("resources")},
+                        {"name": "config-reloader", "resources": reloader},
+                    ],
+                    "nodeSelector": d["spec"].get("nodeSelector"),
+                    "tolerations": d["spec"].get("tolerations"),
+                }
+                replicas = d["spec"].get("replicas", 1) * d["spec"].get("shards", 1)
+            elif kind == "ConfigMap" and "pod_template_file.yaml" in (d.get("data") or {}):
+                # the KubernetesExecutor's task pods: one at a time (the DAG is a chain,
+                # max_active_runs=1), so one counts against its pool
+                spec = yaml.safe_load(d["data"]["pod_template_file.yaml"])["spec"]
+                kind, replicas = "TaskPod", 1
+                name = f"{meta.get('namespace') or app}/task pod (KubernetesExecutor)"
+            else:
+                continue
+            if replicas == 0:
+                continue
+            cpu, mem, problems = pod_requests(spec)
+            pod = Pod(name, kind, target_pool(spec), replicas, cpu, mem,
+                      transient=kind == "Job", problems=problems)  # fmt: skip
+            if kind == "DaemonSet":
+                pod.pool = "daemon"
+                pod.daemon_pools = (
+                    ("platform", "training") if tolerates_training(spec) else ("platform",)
+                )
+            pods.append(pod)
+    return pods
+
+
+def report_rendered(pods: list[Pod]) -> list[str]:
+    errors = [f"{p.name}: {x}" for p in pods for x in p.problems]
+    totals = {pool: [0, 0] for pool in POOLS}
+    print(f"{'workload':58} {'kind':12} {'pool':9} {'n':>3} {'cpu':>7} {'memory':>9}")
+    for p in sorted(pods, key=lambda p: (p.pool, -p.memory)):
+        print(f"{p.name:58} {p.kind:12} {p.pool:9} {p.replicas:>3} {p.cpu:>6}m "
+              f"{mib(p.memory):>9}{'  (job)' if p.transient else ''}")  # fmt: skip
+        if p.cpu > NODE_CPU or p.memory > NODE_MEMORY:
+            errors.append(f"{p.name}: requests more than one node's allocatable (Pending)")
+        if p.transient:
+            continue
+        if p.pool == "daemon":
+            for pool in p.daemon_pools:
+                totals[pool][0] += p.cpu * POOLS[pool]
+                totals[pool][1] += p.memory * POOLS[pool]
+        elif p.pool in totals:
+            totals[p.pool][0] += p.cpu * p.replicas
+            totals[p.pool][1] += p.memory * p.replicas
+        else:
+            errors.append(f"{p.name}: selects pool {p.pool!r}, which has no nodes")
+    errors += summarize(totals)
+    return errors
+
+
+def summarize(totals: dict) -> list[str]:
+    errors = []
+    print(f"\n{'pool':9} {'nodes':>5} {'cpu requested':>22} {'memory requested':>26}  headroom")
+    for pool, n in POOLS.items():
+        cpu, mem = totals[pool]
+        cap_cpu, cap_mem = n * NODE_CPU, n * NODE_MEMORY
+        print(f"{pool:9} {n:>5} {cpu:>7}m / {cap_cpu:>6}m {cpu / cap_cpu:>4.0%} "
+              f"{mib(mem):>10} / {mib(cap_mem):>9} {mem / cap_mem:>4.0%}  "
+              f"{mib(cap_mem - mem)}")  # fmt: skip
+        if cpu > cap_cpu or mem > cap_mem:
+            errors.append(
+                f"pool {pool} overflows: {cpu}m / {cap_cpu}m, {mib(mem)} / {mib(cap_mem)}"
+            )
+    return errors
+
+
+# --- live mode ----------------------------------------------------------------------
+
+
+def kubectl_json(*args: str) -> dict:
+    out = subprocess.run(["kubectl", *args, "-o", "json"], check=True, capture_output=True,
+                         text=True).stdout  # fmt: skip
+    return json.loads(out)
+
+
+def report_live() -> list[str]:
+    nodes = {
+        n["metadata"]["name"]: n["metadata"].get("labels", {}).get("pool", "control-plane")
+        for n in kubectl_json("get", "nodes")["items"]
+    }
+    per_node = {n: [0, 0, 0] for n in nodes}  # cpu, memory, pods
+    errors, pending = [], []
+    for p in kubectl_json("get", "pods", "-A")["items"]:
+        if p["status"].get("phase") in ("Succeeded", "Failed"):
+            continue
+        name = f"{p['metadata']['namespace']}/{p['metadata']['name']}"
+        cpu, mem, problems = pod_requests(p["spec"])
+        if not SYSTEM_PODS.match(name):
+            errors += [f"{name}: {x}" for x in problems]
+        node = p["spec"].get("nodeName")
+        if not node:
+            msg = next((c.get("message", "") for c in p["status"].get("conditions", [])
+                        if c.get("reason") == "Unschedulable"), "")  # fmt: skip
+            pending.append(f"{name}: Pending, {msg}")
+            continue
+        per_node[node][0] += cpu
+        per_node[node][1] += mem
+        per_node[node][2] += 1
+    print(f"{'node':28} {'pool':13} {'pods':>4} {'cpu requested':>21} {'memory requested':>25}")
+    totals = {pool: [0, 0] for pool in POOLS}
+    for node, pool in sorted(nodes.items(), key=lambda kv: (kv[1], kv[0])):
+        cpu, mem, n = per_node[node]
+        print(f"{node:28} {pool:13} {n:>4} {cpu:>7}m / {NODE_CPU}m {cpu / NODE_CPU:>4.0%} "
+              f"{mib(mem):>9} / {mib(NODE_MEMORY)} {mem / NODE_MEMORY:>4.0%}")  # fmt: skip
+        if pool in totals:
+            totals[pool][0] += cpu
+            totals[pool][1] += mem
+    errors += summarize(totals)
+    for line in pending:
+        print(line)
+    return errors
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    mode = p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--rendered", action="store_true", help="render the charts (helm)")
+    mode.add_argument("--live", action="store_true", help="the pods in the current cluster")
+    p.add_argument("--env", default="kind")
+    a = p.parse_args()
+    errors = report_rendered(rendered_pods(a.env)) if a.rendered else report_live()
+    for e in errors:
+        print(f"FAIL {e}", file=sys.stderr)
+    print("\nbudget: " + ("FAIL" if errors else "OK"))
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

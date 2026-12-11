@@ -19,6 +19,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from log_anomaly.monitoring.window import FEATURE_PREFIX
+
 log = logging.getLogger("log_anomaly.monitor")
 
 
@@ -59,16 +61,35 @@ class References:
                 tmp.write_bytes(body)
                 tmp.replace(path)
                 log.info("reference %s downloaded (%d bytes)", md5[:8], len(body))
-            df = pd.read_parquet(path, columns=list(columns))
-            n = min(self.rows, len(df))
-            self._samples[md5] = df.sample(n, random_state=self.seed).reset_index(drop=True)
+            self._samples[md5] = self._sample(path, columns)
         return self._samples[md5]
+
+    def _sample(self, path: Path, columns: tuple[str, ...]) -> pd.DataFrame:
+        """Sample on the Arrow table and convert only the sample to pandas.
+
+        The training features are a few hundred thousand rows: converting them
+        all to pandas before sampling doubled the peak, and Arrow's pool kept
+        the memory afterwards, so it is handed back once the sample is taken.
+        """
+        import numpy as np
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        table = pq.read_table(path, columns=list(columns))
+        n = min(self.rows, table.num_rows)
+        rows = np.random.default_rng(self.seed).choice(table.num_rows, size=n, replace=False)
+        sample = table.take(pa.array(np.sort(rows))).to_pandas()
+        del table
+        pa.default_memory_pool().release_unused()
+        return sample
 
 
 def current_features(records: pd.DataFrame, columns: tuple[str, ...]) -> pd.DataFrame:
     """The records' feature vectors as a frame (a missing feature counts as 0)."""
-    rows = [f if isinstance(f, dict) else {} for f in records["features"]]
-    return pd.DataFrame(rows).reindex(columns=list(columns)).fillna(0).astype("int64")
+    frame = records.reindex(columns=[FEATURE_PREFIX + c for c in columns])
+    frame = frame.fillna(0).astype("int64")
+    frame.columns = list(columns)
+    return frame.reset_index(drop=True)
 
 
 def evidently_drift(

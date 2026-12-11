@@ -1,0 +1,20 @@
+# MLflow on kind (port-forward 127.0.0.1:5000), the registry shared with compose's Postgres
+experiments: ['log-anomaly', 'Default']; 24 runs in log-anomaly
+versions: 1-7, all gate_result=pass
+aliases (Part A): {'challenger': '7', 'champion': '6'}
+
+# API on kind: /info
+{"app":{"name":"log-anomaly-api","version":"0.1.0","git_sha":"3dae7923a8ed"},"model":{"assigned":{"name":"log-anomaly-detector","version":"6"},"status":"ready","reason":"ready","loaded":{"version":"6","run_id":"a6b3d7fe09234dc6b852cd549577d674","parser_version":"3a9ebcec2e195f80","threshold":0.6893409208003471,"load_seconds":8.818}}}
+/health/ready 200; every UI port-forward answered 200 (Argo CD, MLflow, Airflow, Grafana, Prometheus, API, monitor)
+
+# replay of 2,000 held-out blocks through the port-forward, parity on 200
+replay of heldout.log to http://127.0.0.1:8000/detect (source=hdfs_replay)
+  blocks read      2000 (skipped 0; read in 2.6 s)
+  blocks scored    2000 in 40 requests, 0 failed
+  model versions   {'6': 40}
+  duration         1.8 s (1114 blocks/s, 14904 lines/s)
+  latency/request  p50 43 ms, p95 63 ms, p99 72 ms (max 72 ms; 50 blocks, ~669 lines per request)
+  lines            26761, unknown 0 (0.000%)
+  live quality     2000 labelled blocks, 35 anomalies: precision 0.5517, recall 0.9143, F1 0.6882, FPR 1.3232%  (tp 32, fp 26, fn 3, tn 1939)
+  results          .replay\kind-v6.csv
+  parity           200 blocks vs artifacts\model: 200 identical scores (max abs diff 0), 200 same is_anomaly

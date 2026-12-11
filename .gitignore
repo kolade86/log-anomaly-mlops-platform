@@ -44,3 +44,6 @@ CLAUDE.md
 
 # Replay results (scripts/replay.py)
 /.replay/
+
+# kind: the generated cluster config
+.kind/

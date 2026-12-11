@@ -5,10 +5,11 @@ import pytest
 from monitor_helpers import COLUMNS, record
 
 from log_anomaly.monitoring.quality import data_quality, live_quality, model_records
+from log_anomaly.monitoring.window import to_frame
 
 
 def frame(*records):
-    return pd.DataFrame(list(records))
+    return to_frame(list(records))
 
 
 def test_data_quality_per_source():

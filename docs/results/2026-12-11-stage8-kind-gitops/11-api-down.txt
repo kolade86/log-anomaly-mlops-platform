@@ -1,0 +1,12 @@
+# ApiDown through Git: api.replicas 0 (commit b73ca8f), then reverted (aa4ae35)
+pushed b73ca8f at 14:48:21
+API at 0 pods at 14:51:38 (197 s)
+reverted, pushed aa4ae35 at 14:53:36
+2 API pods ready at 14:55:51
+
+# alert states in Prometheus
+14:48:16 prometheus: ApiDown=inactive ApiNotReady=inactive
+14:52:20 prometheus: ApiDown=pending ApiNotReady=inactive
+14:53:21 prometheus: ApiDown=firing ApiNotReady=inactive
+14:56:05 prometheus: ApiDown=pending ApiNotReady=inactive
+14:56:15 prometheus: ApiDown=inactive ApiNotReady=inactive

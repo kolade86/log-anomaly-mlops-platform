@@ -6,9 +6,10 @@ import io
 import numpy as np
 import pandas as pd
 import pytest
-from monitor_helpers import COLUMNS, FakeStore
+from monitor_helpers import COLUMNS, FakeStore, record
 
 from log_anomaly.monitoring.drift import References, current_features, drift, dvc_key
+from log_anomaly.monitoring.window import to_frame
 
 evidently = pytest.importorskip("evidently")
 
@@ -23,7 +24,7 @@ def features(n: int, seed: int, shift: int = 0) -> pd.DataFrame:
 
 
 def as_records(df: pd.DataFrame) -> pd.DataFrame:
-    return pd.DataFrame({"features": df.to_dict("records")})
+    return to_frame([record(f"b{i}", features=f) for i, f in enumerate(df.to_dict("records"))])
 
 
 def test_no_drift_gives_a_low_share_and_a_shift_a_high_one():
@@ -43,8 +44,8 @@ def test_below_the_minimum_it_is_insufficient_data_not_zero():
 
 
 def test_current_features_fill_a_missing_column_with_zero():
-    df = current_features(pd.DataFrame({"features": [{"E1": 2}, {"E2": 1, "extra": 9}]}),
-                          ("E1", "E2"))  # fmt: skip
+    records = to_frame([record("b1", features={"E1": 2}), record("b2", features={"E2": 1, "x": 9})])
+    df = current_features(records, ("E1", "E2"))
     assert df.to_dict("records") == [{"E1": 2, "E2": 0}, {"E1": 0, "E2": 1}]
 
 
@@ -61,3 +62,18 @@ def test_the_reference_comes_from_the_dvc_remote_once(tmp_path):
     refs2 = References(store, "dvc", "", tmp_path, rows=20, seed=0)  # a new process
     assert refs2.get(md5, COLUMNS).equals(sample)  # the same sample, from the disk cache
     assert store.gets == 1
+
+
+def test_the_reference_sample_is_real_rows_of_the_file(tmp_path):
+    store = FakeStore()
+    md5 = "0123456789abcdef0123456789abcdef"
+    full = features(50, 0).assign(block_id=[f"b{i}" for i in range(50)], label=0)
+    buf = io.BytesIO()
+    full.to_parquet(buf)
+    store.put("dvc", dvc_key(md5), buf.getvalue())
+    sample = References(store, "dvc", "", tmp_path, rows=20, seed=1).get(md5, COLUMNS)
+    rows = {tuple(r) for r in full[list(COLUMNS)].itertuples(index=False)}
+    assert all(tuple(r) in rows for r in sample.itertuples(index=False))
+    assert len(sample) == 20
+    small = References(store, "dvc", "", tmp_path / "b", rows=500, seed=1).get(md5, COLUMNS)
+    assert len(small) == 50  # fewer rows than asked for: all of them

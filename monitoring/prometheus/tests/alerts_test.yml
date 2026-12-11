@@ -31,6 +31,32 @@ tests:
                 Prometheus can't scrape api:8000 (job api) for 1 minute: the process or
                 container is not running, so /detect gets no answers.
 
+  # ApiDown on Kubernetes: scaled to 0, the API's target disappears (no `up` series at
+  # all: Prometheus marks it stale), which fires too; one target left up keeps it quiet
+  - interval: 15s
+    input_series:
+      - series: 'up{job="api", instance="10.0.0.1:8000"}'
+        values: '1 1 1 1 stale'
+      - series: 'up{job="api", instance="10.0.0.2:8000"}'
+        values: '1 1 stale'
+      - series: 'up{job="monitor", instance="10.0.0.3:8080"}'
+        values: '1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 45s
+        alertname: ApiDown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: ApiDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: api
+            exp_annotations:
+              summary: "The inference API is down"
+              description: >-
+                Prometheus has had no API target for 1 minute (no pod running): the process
+                or container is not running, so /detect gets no answers.
+
   # UnknownLineRateHigh: 10% unknown on hdfs_replay fires; k8s_live at 100% doesn't
   - interval: 15s
     input_series:

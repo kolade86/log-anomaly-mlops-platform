@@ -1,0 +1,11 @@
+{{- range .Values.priorityClasses }}
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: {{ .name }}
+value: {{ .value }}
+globalDefault: false
+preemptionPolicy: {{ .preemptionPolicy | default "PreemptLowerPriority" }}
+description: {{ .description | quote }}
+{{- end }}

@@ -1,0 +1,11 @@
+## delete deployment 13:25:54
+deployment.apps "api" deleted
+recreated after 2 s
+Waiting for deployment "api" rollout to finish: 0 of 1 updated replicas are available...
+deployment "api" successfully rolled out
+ready after 16 s
+## scale to 3 13:26:10
+deployment.apps/api scaled
+reverted to 1 after 2 s
+NAME   READY   UP-TO-DATE   AVAILABLE   AGE
+api    1/1     1            1           18s

@@ -1,0 +1,43 @@
+# One image tag for our images (the git SHA they were built from); set per environment.
+imageTag: ""
+mlflowTrackingUri: http://mlflow.mlflow.svc:5000
+s3EndpointUrl: http://objectstore.external:8333
+# AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY for the object store (capture, DVC remote)
+objectstoreSecretName: objectstore
+nodeSelector: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile: {type: RuntimeDefault}
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: {drop: [ALL]}
+
+api:
+  image: log-anomaly/api
+  replicas: 1
+  modelName: log-anomaly-detector
+  # Model CD: the registry version this API serves, pinned in Git (never an alias)
+  modelVersion: ""
+  capture: true
+  priorityClassName: log-anomaly-inference
+  resources:
+    requests: {cpu: 250m, memory: 384Mi}
+    limits: {cpu: "1", memory: 768Mi}
+
+monitor:
+  image: log-anomaly/monitor
+  interval: 60
+  window: 900
+  # blocks.csv, the labels ("ground truth that arrives later"), read from the DVC remote
+  # by its hash (dvc.lock: data/splits/blocks.csv)
+  labelsDvcMd5: e3f954a856ae5b8dd5054ae1f4989ea1
+  priorityClassName: log-anomaly-platform
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {cpu: "1", memory: 1Gi}
+
+serviceMonitor:
+  enabled: true
+  interval: 15s

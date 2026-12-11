@@ -11,14 +11,16 @@
 #                                      Airflow's task logs and any leftover task
 #                                      workspaces (.airflow), and the replay
 #                                      results (.replay)
-#   scripts/clean_local.sh --all       also delete the Docker volumes (object
-#                                      store, with the prediction capture;
+#   scripts/clean_local.sh --all       also delete the kind cluster
+#                                      (scripts/kind_down.sh), the Docker volumes
+#                                      (object store, with the prediction capture;
 #                                      Postgres, which holds both the MLflow and
 #                                      the Airflow databases; Prometheus,
 #                                      Alertmanager and Grafana) and the images
-#                                      pulled or built for this project
-#                                      (including the Airflow, API and monitor
-#                                      images and the Trivy scanner); the data
+#                                      pulled or built for this project (every
+#                                      log-anomaly/* image, every tag: Airflow,
+#                                      pipeline, API, monitor, MLflow; the kind
+#                                      node image; the Trivy scanner); the data
 #                                      must then be downloaded again
 #
 # Touches only paths inside this repo, and this project's own Docker volumes
@@ -35,7 +37,7 @@ case "${1:-}" in
   "") ;;
   --dry-run) MODE=dry-run ;;
   --all) MODE=all ;;
-  -h|--help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) echo "unknown option: $1 (use --dry-run or --all)" >&2; exit 2 ;;
 esac
 
@@ -48,8 +50,17 @@ VOLUMES=(log-anomaly_objectstore-data log-anomaly_postgres-data log-anomaly_prom
 # *_IMAGE build argument it names), and the Trivy image CI scans with.
 mapfile -t IMAGES < <({
   sed -n 's/^ *image: *//p' compose.yaml
-  sed -n 's/^FROM \([^$ ][^ ]*\).*/\1/p; s/^ARG [A-Z_]*_IMAGE=//p' docker/*/Dockerfile | sort -u
+  for f in docker/*/Dockerfile; do
+    # a FROM may use the file's ARGs (FROM apache/airflow:${AIRFLOW_VERSION}-...)
+    awk '/^ARG [A-Z_]+=/ { split(substr($0, 5), kv, "="); arg[kv[1]] = kv[2] }
+         /^FROM / && $2 !~ /^\$/ { img = $2
+           for (k in arg) gsub("\\$\\{" k "\\}", arg[k], img)
+           print img }
+         /^ARG [A-Z_]*_IMAGE=/ { print substr($0, index($0, "=") + 1) }' "$f"
+  done | sort -u
   sed -n 's/^ *TRIVY_IMAGE: *//p' .github/workflows/ci.yml
+  # the kind node image (deploy/kind/gen_config.py)
+  sed -n 's/^ *"\(kindest\/node:[^"]*\)".*/\1/p' deploy/kind/gen_config.py
   } | grep '[:/]' |  # drop build-stage names (FROM build)
   # repo:tag@digest -> repo@digest: an image pulled by digest has no tag, and
   # docker image rm accepts repo@digest but not tag@digest.
@@ -57,6 +68,11 @@ mapfile -t IMAGES < <({
 )
 
 # An image's size, by repo:tag or repo@digest (image ls hides untagged images).
+# Our own images, every tag (compose's, kind's git-SHA tags, CI's).
+mapfile -t OWN_IMAGES < <(docker image ls --format '{{.Repository}}:{{.Tag}}' 'log-anomaly/*' \
+  2>/dev/null | grep -v '<none>' | grep -vxF -f <(printf '%s\n' "${IMAGES[@]}") | sort -u)
+KIND_CLUSTER=$(kind get clusters 2>/dev/null | grep -x log-anomaly || true)
+
 image_size() {
   docker image inspect "$1" --format '{{.Size}}' 2>/dev/null |
     awk '{printf "%.0fMB\n", $1 / 1000000}'
@@ -79,10 +95,11 @@ if have_docker; then
     size=$(awk -v v="$v" '$1 == v {print $NF}' <<<"$df")
     printf '    %-45s %s\n' "volume $v" "${size:--}"
   done
-  for i in "${IMAGES[@]}"; do
+  for i in "${IMAGES[@]}" "${OWN_IMAGES[@]}"; do
     size=$(image_size "$i")
     printf '    %-45s %s\n' "image $i" "${size:--}"
   done
+  printf '    %-45s %s\n' "kind cluster log-anomaly" "${KIND_CLUSTER:+present}"
 else
   echo "    (Docker is not running; sizes unknown)"
 fi
@@ -131,7 +148,8 @@ if [ "$MODE" = all ]; then
       AIRFLOW_FERNET_KEY=unused AIRFLOW_API_SECRET_KEY=unused AIRFLOW_JWT_SECRET=unused \
       PIPELINE_REPO_URL=unused MODEL_VERSION=1 GRAFANA_ADMIN_PASSWORD=unused \
       docker compose --profile compare down -v
-    for i in "${IMAGES[@]}"; do
+    scripts/kind_down.sh
+    for i in "${IMAGES[@]}" "${OWN_IMAGES[@]}"; do
       docker image rm "$i" >/dev/null 2>&1 && echo "removed image $i" || true
     done
   else

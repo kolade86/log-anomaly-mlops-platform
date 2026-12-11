@@ -1,0 +1,45 @@
+image:
+  repository: log-anomaly/mlflow
+  tag: ""  # set per environment
+  pullPolicy: IfNotPresent
+
+# Two server workers and no job runner (MLflow's huey consumers): the job runner, four
+# workers and six consumers took 2.77 GiB in compose (stage 7).
+workers: 2
+jobExecution: false
+
+# The server proxies artifacts, so clients never need storage credentials.
+artifactsDestination: s3://mlflow
+s3EndpointUrl: http://objectstore.external:8333
+
+# Host headers MLflow accepts (DNS-rebinding protection): in-cluster clients and the
+# port-forwarded UI.
+allowedHosts:
+  - mlflow:5000
+  - mlflow.mlflow:5000
+  - mlflow.mlflow.svc:5000
+  - mlflow.mlflow.svc.cluster.local:5000
+  - localhost:*
+  - 127.0.0.1:*
+
+# MLFLOW_BACKEND_STORE_URI, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (kind: created by
+# scripts/kind_up.sh from .env; stage 10: Secrets Manager through ESO)
+secretName: mlflow
+
+priorityClassName: log-anomaly-platform
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10003
+  runAsGroup: 10003
+  seccompProfile: {type: RuntimeDefault}
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: {drop: [ALL]}
+
+resources:  # measured on kind: ~735 MB anonymous with 2 workers (parent ~260, workers ~310-350)
+  requests: {cpu: 100m, memory: 768Mi}
+  limits: {cpu: "1", memory: 1280Mi}
+
+nodeSelector: {}
+tolerations: []

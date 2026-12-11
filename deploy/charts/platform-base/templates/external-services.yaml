@@ -1,0 +1,15 @@
+{{- range $name, $svc := .Values.external }}
+{{- if not $svc.externalName }}{{ fail (printf "external.%s.externalName is not set" $name) }}{{ end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: external
+spec:
+  type: ExternalName
+  externalName: {{ $svc.externalName }}
+  ports:
+    - name: {{ $name }}
+      port: {{ $svc.port }}
+{{- end }}

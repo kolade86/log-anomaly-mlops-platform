@@ -1,0 +1,7 @@
+# deliveries at the monitor's receiver (POST /alerts from Alertmanager), from its log
+2026-12-11T14:37:51+00:00 UnknownLineRateHigh firing warning
+2026-12-11T14:38:36+00:00 FeatureDriftDetected firing warning
+2026-12-11T14:43:51+00:00 UnknownLineRateHigh resolved warning
+2026-12-11T14:53:22+00:00 ApiDown firing critical
+2026-12-11T14:55:44+00:00 FeatureDriftDetected resolved warning
+2026-12-11T14:56:22+00:00 ApiDown resolved critical

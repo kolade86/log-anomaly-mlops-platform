@@ -1,0 +1,30 @@
+# Set by the root Application (scripts/kind_up.sh: PIPELINE_REPO_URL from .env,
+# TARGET_REVISION, ENV_NAME). The repo URL stays out of Git (it names the owner).
+repoURL: ""
+targetRevision: main
+env: kind
+
+# Third-party charts, pinned. Values live in this repo: deploy/values/<app>/<env>.yaml.
+charts:
+  metricsServer:
+    repoURL: https://kubernetes-sigs.github.io/metrics-server
+    chart: metrics-server
+    version: 3.14.0
+  argoRollouts:
+    repoURL: https://argoproj.github.io/argo-helm
+    chart: argo-rollouts
+    version: 2.43.12
+  kubePrometheusStack:
+    repoURL: https://prometheus-community.github.io/helm-charts
+    chart: kube-prometheus-stack
+    version: 96.2.0
+  airflow:
+    repoURL: https://airflow.apache.org
+    chart: airflow
+    version: 1.22.0
+
+syncPolicy:
+  automated: {prune: true, selfHeal: true}
+  retry:
+    limit: 10
+    backoff: {duration: 10s, factor: 2, maxDuration: 3m}

@@ -1,8 +1,10 @@
 name: CI
 
 # Lint, unit tests, the DAG integrity test, the slim serving install, the API and
-# monitor images (built and scanned with Trivy), and the monitoring configuration
-# (Prometheus rules with their unit tests, Alertmanager): no AWS credentials, no secrets.
+# monitor images (built and scanned with Trivy), the monitoring configuration
+# (Prometheus rules with their unit tests, Alertmanager), and the Kubernetes manifests
+# (helm lint, and the resource budget against t3.medium node pools): no AWS
+# credentials, no secrets.
 on:
   pull_request:
     branches: [main]
@@ -48,7 +50,7 @@ jobs:
         run: pytest -q
 
   dag-integrity:
-    name: DAG integrity (inside the Airflow image)
+    name: DAG integrity (inside the Airflow and pipeline images)
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -64,6 +66,7 @@ jobs:
         with:
           context: .
           file: docker/airflow/Dockerfile
+          target: airflow
           tags: log-anomaly/airflow:ci
           load: true
           cache-from: type=gha,scope=airflow
@@ -74,6 +77,26 @@ jobs:
           docker run --rm -v "$PWD/tests/dags:/opt/airflow/tests-dags:ro" log-anomaly/airflow:ci \
             bash -c "pip install -q pytest==9.2.0 && \
                      python -m pytest -q -p no:cacheprovider /opt/airflow/tests-dags"
+
+      # the KubernetesExecutor's task pods run the DAG from this image: it must import
+      # there too (minimal Airflow, same version), with a read-only root as on kind
+      - name: Build the pipeline image (task pods)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/airflow/Dockerfile
+          target: pipeline
+          tags: log-anomaly/pipeline:ci
+          load: true
+          cache-from: type=gha,scope=pipeline
+          cache-to: type=gha,mode=max,scope=pipeline
+
+      - name: DAG integrity tests (pipeline image)
+        run: |
+          docker run --rm --read-only --tmpfs /tmp --tmpfs /home/airflow:uid=50000 \
+            -v "$PWD/tests/dags:/opt/airflow/tests-dags:ro" log-anomaly/pipeline:ci \
+            bash -c "pip install -q --target /tmp/pt pytest==9.2.0 && \
+                     PYTHONPATH=/tmp/pt python -m pytest -q -p no:cacheprovider /opt/airflow/tests-dags"
 
   serve-deps:
     name: Slim serving install (clean virtualenv)
@@ -224,3 +247,37 @@ jobs:
             -v "$HOME/.cache/trivy:/root/.cache/trivy" "$TRIVY_IMAGE" \
             image --scanners vuln --severity CRITICAL --ignore-unfixed --skip-db-update \
             --exit-code 1 log-anomaly/monitor:ci
+
+  k8s-budget:
+    name: Kubernetes manifests (helm lint, resource budget)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v4.0.4
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: helm lint (our charts, with their kind values)
+        run: |
+          helm lint deploy/charts/platform-base -f deploy/charts/platform-base/values-kind.yaml
+          helm lint deploy/charts/mlflow -f deploy/charts/mlflow/values-kind.yaml
+          helm lint deploy/charts/log-anomaly -f deploy/charts/log-anomaly/values-kind.yaml
+          helm lint monitoring
+          helm lint deploy/argocd/apps --set repoURL=https://example.invalid/repo.git
+
+      # renders every Application (the pinned third-party charts too) and fails if a
+      # container has no requests or limits, or a pod or a pool doesn't fit
+      - name: Resource budget against t3.medium node pools
+        run: |
+          pip install -q pyyaml==6.0.4
+          python scripts/check_budget.py --rendered --env kind

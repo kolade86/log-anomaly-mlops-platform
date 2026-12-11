@@ -1,0 +1,6 @@
+apiVersion: v2
+name: log-anomaly
+description: Our apps - the inference API (one pinned model version) and the monitor.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
