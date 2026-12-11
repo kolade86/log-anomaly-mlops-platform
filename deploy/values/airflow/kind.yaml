@@ -157,12 +157,15 @@ workers:
         allowPrivilegeEscalation: false
         readOnlyRootFilesystem: true
         capabilities: {drop: [ALL]}
-    # writable only where a task writes: its clone and DVC data, /tmp, and HOME
+    # writable only where a task writes: its clone and DVC data, /tmp, DVC's site cache
+    # (/var/tmp/dvc) and HOME
     extraVolumes:
       - {name: workspaces, emptyDir: {}}
       - {name: tmp, emptyDir: {}}
+      - {name: var-tmp, emptyDir: {}}
       - {name: home, emptyDir: {}}
     extraVolumeMounts:
       - {name: workspaces, mountPath: /opt/airflow/workspaces}
       - {name: tmp, mountPath: /tmp}
+      - {name: var-tmp, mountPath: /var/tmp}
       - {name: home, mountPath: /home/airflow}
