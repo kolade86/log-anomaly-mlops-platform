@@ -4,3 +4,7 @@ nodeSelector:
 api:
   modelVersion: "6"  # the champion
   replicas: 2
+monitor:
+  resources:  # Pending test: more than one t3.medium's allocatable (3.23 GiB)
+    requests: {cpu: 100m, memory: 3500Mi}
+    limits: {cpu: "1", memory: 3500Mi}
