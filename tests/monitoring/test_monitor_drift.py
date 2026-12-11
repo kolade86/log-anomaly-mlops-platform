@@ -6,7 +6,7 @@ import io
 import numpy as np
 import pandas as pd
 import pytest
-from monitor_helpers import COLUMNS, FakeStore
+from monitor_helpers import COLUMNS, FakeStore, record
 
 from log_anomaly.monitoring.drift import References, current_features, drift, dvc_key
 from log_anomaly.monitoring.window import to_frame
@@ -24,7 +24,7 @@ def features(n: int, seed: int, shift: int = 0) -> pd.DataFrame:
 
 
 def as_records(df: pd.DataFrame) -> pd.DataFrame:
-    return to_frame([{"features": f} for f in df.to_dict("records")])
+    return to_frame([record(f"b{i}", features=f) for i, f in enumerate(df.to_dict("records"))])
 
 
 def test_no_drift_gives_a_low_share_and_a_shift_a_high_one():
@@ -44,7 +44,7 @@ def test_below_the_minimum_it_is_insufficient_data_not_zero():
 
 
 def test_current_features_fill_a_missing_column_with_zero():
-    records = to_frame([{"features": {"E1": 2}}, {"features": {"E2": 1, "extra": 9}}])
+    records = to_frame([record("b1", features={"E1": 2}), record("b2", features={"E2": 1, "x": 9})])
     df = current_features(records, ("E1", "E2"))
     assert df.to_dict("records") == [{"E1": 2, "E2": 0}, {"E1": 0, "E2": 1}]
 
