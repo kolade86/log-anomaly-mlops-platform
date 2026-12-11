@@ -3,3 +3,4 @@ nodeSelector:
   pool: platform
 api:
   modelVersion: "6"  # the champion
+  replicas: 2
