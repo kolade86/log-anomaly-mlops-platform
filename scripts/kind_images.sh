@@ -15,12 +15,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 CLUSTER=log-anomaly
-# name|Dockerfile|build context|node pool
+# name|Dockerfile|build context|node pool|build target (empty: the Dockerfile's last stage)
 IMAGES=(
-  "api|docker/api/Dockerfile|.|platform"
-  "monitor|docker/monitor/Dockerfile|.|platform"
-  "mlflow|docker/mlflow/Dockerfile|docker/mlflow|platform"
-  "airflow|docker/airflow/Dockerfile|.|platform"
+  "api|docker/api/Dockerfile|.|platform|"
+  "monitor|docker/monitor/Dockerfile|.|platform|"
+  "mlflow|docker/mlflow/Dockerfile|docker/mlflow|platform|"
+  "airflow|docker/airflow/Dockerfile|.|platform|airflow"
+  "pipeline|docker/airflow/Dockerfile|.|training|pipeline"  # the task pods
 )
 # Everything an image may be built from: the repo, minus folders that never go into one.
 INPUTS=(. ':(exclude)docs' ':(exclude)deploy' ':(exclude)monitoring' ':(exclude)scripts'
@@ -44,25 +45,26 @@ pinned_tag() {
 }
 
 build() {
-  local tag=$1 name file ctx pool
+  local tag=$1 name file ctx pool target
   inputs_clean || die "uncommitted changes to image inputs: commit them first (the tag is a commit)"
   [ "$(inputs_tag)" = "$tag" ] ||
     die "the checkout's image inputs are at $(inputs_tag), not $tag: check out the pinned commit"
   for spec in "${IMAGES[@]}"; do
-    IFS='|' read -r name file ctx pool <<<"$spec"
+    IFS='|' read -r name file ctx pool target <<<"$spec"
     if docker image inspect "log-anomaly/$name:$tag" >/dev/null 2>&1; then
       echo "log-anomaly/$name:$tag: present"
       continue
     fi
     echo "building log-anomaly/$name:$tag"
-    docker build -q -f "$file" --build-arg "GIT_SHA=$tag" -t "log-anomaly/$name:$tag" "$ctx" >/dev/null
+    docker build -q -f "$file" ${target:+--target "$target"} --build-arg "GIT_SHA=$tag" \
+      -t "log-anomaly/$name:$tag" "$ctx" >/dev/null
   done
 }
 
 load() {
-  local tag=$1 name file ctx pool nodes
+  local tag=$1 name file ctx pool target nodes
   for spec in "${IMAGES[@]}"; do
-    IFS='|' read -r name file ctx pool <<<"$spec"
+    IFS='|' read -r name file ctx pool target <<<"$spec"
     docker image inspect "log-anomaly/$name:$tag" >/dev/null 2>&1 || build "$tag"
     nodes=$(kubectl get nodes -l "pool=$pool" -o jsonpath='{.items[*].metadata.name}')
     [ -n "$nodes" ] || die "no nodes in pool $pool (is the cluster up?)"

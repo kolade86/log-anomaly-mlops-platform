@@ -216,6 +216,12 @@ def rendered_pods(env: str) -> list[Pod]:
                     "tolerations": d["spec"].get("tolerations"),
                 }
                 replicas = d["spec"].get("replicas", 1) * d["spec"].get("shards", 1)
+            elif kind == "ConfigMap" and "pod_template_file.yaml" in (d.get("data") or {}):
+                # the KubernetesExecutor's task pods: one at a time (the DAG is a chain,
+                # max_active_runs=1), so one counts against its pool
+                spec = yaml.safe_load(d["data"]["pod_template_file.yaml"])["spec"]
+                kind, replicas = "TaskPod", 1
+                name = f"{meta.get('namespace') or app}/task pod (KubernetesExecutor)"
             else:
                 continue
             if replicas == 0:

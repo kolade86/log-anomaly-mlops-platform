@@ -50,7 +50,7 @@ jobs:
         run: pytest -q
 
   dag-integrity:
-    name: DAG integrity (inside the Airflow image)
+    name: DAG integrity (inside the Airflow and pipeline images)
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -66,6 +66,7 @@ jobs:
         with:
           context: .
           file: docker/airflow/Dockerfile
+          target: airflow
           tags: log-anomaly/airflow:ci
           load: true
           cache-from: type=gha,scope=airflow
@@ -76,6 +77,26 @@ jobs:
           docker run --rm -v "$PWD/tests/dags:/opt/airflow/tests-dags:ro" log-anomaly/airflow:ci \
             bash -c "pip install -q pytest==9.2.0 && \
                      python -m pytest -q -p no:cacheprovider /opt/airflow/tests-dags"
+
+      # the KubernetesExecutor's task pods run the DAG from this image: it must import
+      # there too (minimal Airflow, same version), with a read-only root as on kind
+      - name: Build the pipeline image (task pods)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/airflow/Dockerfile
+          target: pipeline
+          tags: log-anomaly/pipeline:ci
+          load: true
+          cache-from: type=gha,scope=pipeline
+          cache-to: type=gha,mode=max,scope=pipeline
+
+      - name: DAG integrity tests (pipeline image)
+        run: |
+          docker run --rm --read-only --tmpfs /tmp --tmpfs /home/airflow:uid=50000 \
+            -v "$PWD/tests/dags:/opt/airflow/tests-dags:ro" log-anomaly/pipeline:ci \
+            bash -c "pip install -q --target /tmp/pt pytest==9.2.0 && \
+                     PYTHONPATH=/tmp/pt python -m pytest -q -p no:cacheprovider /opt/airflow/tests-dags"
 
   serve-deps:
     name: Slim serving install (clean virtualenv)

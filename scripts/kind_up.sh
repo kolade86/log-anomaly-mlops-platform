@@ -83,6 +83,11 @@ apply_secret airflow airflow-jwt-secret "jwt-secret=$AIRFLOW_JWT_SECRET"
 apply_secret airflow airflow-admin "password=$AIRFLOW_ADMIN_PASSWORD"
 apply_secret airflow objectstore \
   "AWS_ACCESS_KEY_ID=$OBJECTSTORE_ACCESS_KEY" "AWS_SECRET_ACCESS_KEY=$OBJECTSTORE_SECRET_KEY"
+# what the DAG's tasks read (an Airflow connection and a variable, as in compose); the
+# repo URL isn't secret, but it stays out of Git like the root app's
+apply_secret airflow airflow-pipeline \
+  "objectstore-conn={\"conn_type\": \"aws\", \"login\": \"$OBJECTSTORE_ACCESS_KEY\", \"password\": \"$OBJECTSTORE_SECRET_KEY\", \"extra\": {\"endpoint_url\": \"http://objectstore.external:8333\"}}" \
+  "repo-url=$PIPELINE_REPO_URL"
 apply_secret log-anomaly objectstore \
   "AWS_ACCESS_KEY_ID=$OBJECTSTORE_ACCESS_KEY" "AWS_SECRET_ACCESS_KEY=$OBJECTSTORE_SECRET_KEY"
 apply_secret monitoring grafana-admin "admin-user=admin" "admin-password=$GRAFANA_ADMIN_PASSWORD"

@@ -2,7 +2,8 @@
 # the API server (UI, REST and execution API) and the DAG processor; every task runs in
 # its own pod. The metadata DB is the external Postgres (postgres.external, standing in
 # for RDS). Secrets come from scripts/kind_up.sh (from .env), never from Git.
-# Part A: deployed with no DAG runs yet.
+# Every task runs in its own pod on the training node, from the slim pipeline image
+# (docker/airflow/Dockerfile, target pipeline: the same Airflow version, minimal).
 
 airflowVersion: "3.4.0"
 # our image (the DAG baked in), built and loaded by scripts/kind_images.sh; the default
@@ -12,6 +13,23 @@ defaultAirflowTag: "70b299097630"  # kind-image-tag
 images:
   airflow:
     pullPolicy: IfNotPresent  # loaded into the nodes with kind load, never pulled
+  pod_template:  # the KubernetesExecutor's task pods
+    repository: log-anomaly/pipeline
+    tag: "70b299097630"  # kind-image-tag
+    pullPolicy: IfNotPresent
+
+# what the tasks read: the objectstore connection and two variables (as in compose);
+# the secret comes from scripts/kind_up.sh
+env:
+  - name: AIRFLOW_VAR_MLFLOW_TRACKING_URI
+    value: http://mlflow.mlflow:5000
+secret:
+  - envName: AIRFLOW_CONN_OBJECTSTORE
+    secretName: airflow-pipeline
+    secretKey: objectstore-conn
+  - envName: AIRFLOW_VAR_PIPELINE_REPO_URL
+    secretName: airflow-pipeline
+    secretKey: repo-url
 
 executor: KubernetesExecutor
 
@@ -45,6 +63,14 @@ config:
     parallelism: 4
   api:
     workers: 1
+  kubernetes_executor:
+    # keep finished task pods (they hold no resources) so `kubectl logs` shows a task's
+    # output; stage 9 sends task logs to S3 instead
+    delete_worker_pods: "False"
+    # the executor names the task pods' image here, and this wins over the pod
+    # template's: point it at images.pod_template (one tag line to pin)
+    worker_container_repository: '{{ .Values.images.pod_template.repository }}'
+    worker_container_tag: '{{ .Values.images.pod_template.tag }}'
 
 securityContexts:
   pod:
@@ -98,6 +124,14 @@ dagProcessor:
 
 migrateDatabaseJob:
   useHelmHooks: false  # Argo CD runs it as a sync-wave job instead of a Helm hook
+  # migrate, then the pool the train task needs (one training run at a time), as
+  # compose's airflow-init does; both are safe to repeat
+  args:
+    - bash
+    - -c
+    - >-
+      airflow db migrate &&
+      airflow pools set training 1 "the train task: one training run at a time"
   applyCustomEnv: false
   jobAnnotations:
     argocd.argoproj.io/hook: Sync
@@ -107,7 +141,28 @@ migrateDatabaseJob:
     limits: {cpu: "1", memory: 512Mi}
 
 workers:
-  # the KubernetesExecutor's task pods (Part B sizes them and moves them to the training pool)
-  resources:
-    requests: {cpu: 100m, memory: 512Mi}
-    limits: {cpu: "1", memory: 1536Mi}
+  kubernetes:  # the KubernetesExecutor's task pods: the training node only
+    nodeSelector:
+      pool: training
+    tolerations:
+      - {key: pool, operator: Equal, value: training, effect: NoSchedule}
+    priorityClassName: log-anomaly-training
+    # stage 5: a task needs ~0.8 GiB (parse and train), plus the file cache of the
+    # ~1.6 GB of splits it writes; the DAG runs one task at a time
+    resources:
+      requests: {cpu: 500m, memory: 1Gi}
+      limits: {cpu: "1500m", memory: 2560Mi}
+    securityContexts:
+      container:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: [ALL]}
+    # writable only where a task writes: its clone and DVC data, /tmp, and HOME
+    extraVolumes:
+      - {name: workspaces, emptyDir: {}}
+      - {name: tmp, emptyDir: {}}
+      - {name: home, emptyDir: {}}
+    extraVolumeMounts:
+      - {name: workspaces, mountPath: /opt/airflow/workspaces}
+      - {name: tmp, mountPath: /tmp}
+      - {name: home, mountPath: /home/airflow}
