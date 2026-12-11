@@ -1,4 +1,4 @@
-imageTag: "3dae7923a8ed"  # kind-image-tag
+imageTag: "70b299097630"  # kind-image-tag
 nodeSelector:
   pool: platform
 api:
