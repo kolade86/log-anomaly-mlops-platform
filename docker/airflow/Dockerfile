@@ -16,7 +16,10 @@ ARG PYTHON_IMAGE=python:3.12.16-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab265
 # the task SDK, which needs apache-airflow-core, and the DAG's @task needs the standard
 # provider. So this image has a minimal Airflow (core, task SDK, the standard and
 # cncf.kubernetes providers, from the same constraints file as the Airflow image) and
-# none of the 30 other providers, plus the pipeline's own virtualenv.
+# none of the 30 other providers, plus the pipeline's own virtualenv. The postgres
+# provider brings the DB drivers (psycopg2, asyncpg): a task talks to the API server,
+# not the DB, but Airflow core builds its (unused) engines from the chart's
+# SQL_ALCHEMY_CONN on import, and that needs them.
 FROM ${PYTHON_IMAGE} AS pipeline
 ARG AIRFLOW_VERSION
 ARG PYTHON_VERSION
@@ -30,6 +33,7 @@ RUN python -m venv /opt/airflow-venv \
       "apache-airflow==${AIRFLOW_VERSION}" \
       apache-airflow-providers-standard \
       apache-airflow-providers-cncf-kubernetes \
+      apache-airflow-providers-postgres \
       --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-${AIRFLOW_VERSION}/constraints-${PYTHON_VERSION}.txt"
 # The pipeline's packages pin versions that differ from Airflow's constraints, so they
 # keep their own virtualenv, at the path the DAG calls (as in the Airflow image).
