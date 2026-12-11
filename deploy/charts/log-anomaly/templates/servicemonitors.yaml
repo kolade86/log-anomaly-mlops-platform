@@ -1,0 +1,21 @@
+{{- if .Values.serviceMonitor.enabled }}
+{{- range $name := list "api" "monitor" }}
+---
+# Scraped as job="{{ $name }}", the job name the stage 7 rules and dashboards use.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $name }}
+  labels: {app.kubernetes.io/name: {{ $name }}}
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: {{ $name }}}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: {{ $.Values.serviceMonitor.interval }}
+      relabelings:
+        - targetLabel: job
+          replacement: {{ $name }}
+{{- end }}
+{{- end }}

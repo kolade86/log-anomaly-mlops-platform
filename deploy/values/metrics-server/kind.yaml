@@ -1,0 +1,9 @@
+# metrics-server (chart metrics-server 3.14.0): `kubectl top` and, later, the HPA.
+image:
+  tag: v0.9.0@sha256:d9862115e7c7881280d3d75ca26bda8ffc0fc213315979575bf23ce9826205c0
+args:
+  # kind's kubelets serve self-signed certificates (EKS ships metrics-server as an add-on)
+  - --kubelet-insecure-tls
+resources:
+  requests: {cpu: 20m, memory: 48Mi}
+  limits: {cpu: 500m, memory: 128Mi}

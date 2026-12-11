@@ -1,0 +1,7 @@
+apiVersion: v2
+name: log-anomaly-monitoring
+description: >-
+  Our Prometheus rules and Grafana dashboards for the cluster, rendered from the same
+  files compose mounts (prometheus/rules/*.yml, grafana/dashboards/*.json).
+type: application
+version: 0.1.0

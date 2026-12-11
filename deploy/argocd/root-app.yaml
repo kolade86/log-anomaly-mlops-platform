@@ -1,0 +1,26 @@
+# The root Application (app of apps), applied by scripts/kind_up.sh with REPO_URL
+# (PIPELINE_REPO_URL in .env), TARGET_REVISION and ENV_NAME filled in. It renders
+# deploy/argocd/apps: one Application per platform component, all at the same revision.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: argocd
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: default
+  source:
+    repoURL: ${REPO_URL}
+    targetRevision: ${TARGET_REVISION}
+    path: deploy/argocd/apps
+    helm:
+      releaseName: root
+      parameters:
+        - {name: repoURL, value: "${REPO_URL}"}
+        - {name: targetRevision, value: "${TARGET_REVISION}"}
+        - {name: env, value: "${ENV_NAME}"}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}

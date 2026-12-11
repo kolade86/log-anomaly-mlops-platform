@@ -1,0 +1,7 @@
+apiVersion: v2
+name: platform-apps
+description: >-
+  The app of apps: one Argo CD Application per platform component, all tracking the
+  revision the root Application is given. Sync waves set the order.
+type: application
+version: 0.1.0

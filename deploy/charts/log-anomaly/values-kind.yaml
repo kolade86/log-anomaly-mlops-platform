@@ -1,0 +1,5 @@
+imageTag: "0000000"  # kind-image-tag
+nodeSelector:
+  pool: platform
+api:
+  modelVersion: "6"  # the champion

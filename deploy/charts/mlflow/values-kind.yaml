@@ -1,0 +1,4 @@
+image:
+  tag: "0000000"  # kind-image-tag
+nodeSelector:
+  pool: platform

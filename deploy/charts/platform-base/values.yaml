@@ -1,0 +1,23 @@
+# The external services every app reaches by a fixed in-cluster name, wherever they run:
+#   postgres.external:5432     (RDS on EKS; the compose Postgres on kind)
+#   objectstore.external:8333  (the compose SeaweedFS on kind; S3 itself on EKS)
+external:
+  postgres:
+    externalName: ""  # set per environment (values-<env>.yaml)
+    port: 5432
+  objectstore:
+    externalName: ""
+    port: 8333
+
+# Inference first: under memory pressure the scheduler preempts training, never the API.
+priorityClasses:
+  - name: log-anomaly-inference
+    value: 100000
+    description: The inference API.
+  - name: log-anomaly-platform
+    value: 10000
+    description: Platform services (MLflow, Airflow, monitoring).
+  - name: log-anomaly-training
+    value: 1000
+    preemptionPolicy: Never
+    description: Training tasks; they wait rather than preempt anything.

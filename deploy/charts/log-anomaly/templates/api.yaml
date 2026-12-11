@@ -1,0 +1,63 @@
+{{- $v := .Values.api }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  labels: {app.kubernetes.io/name: api, app.kubernetes.io/part-of: log-anomaly}
+spec:
+  replicas: {{ $v.replicas }}
+  selector:
+    matchLabels: {app.kubernetes.io/name: api}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: api, app.kubernetes.io/part-of: log-anomaly}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      priorityClassName: {{ $v.priorityClassName }}
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: api
+          image: {{ include "log-anomaly.image" (dict "image" $v.image "tag" .Values.imageTag) }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: MODEL_NAME, value: {{ $v.modelName | quote }}}
+            - {name: MODEL_VERSION, value: {{ required "api.modelVersion is required" $v.modelVersion | quote }}}
+            - {name: MLFLOW_TRACKING_URI, value: {{ .Values.mlflowTrackingUri | quote }}}
+            - {name: CAPTURE_ENABLED, value: {{ $v.capture | quote }}}
+            - {name: CAPTURE_ENDPOINT_URL, value: {{ .Values.s3EndpointUrl | quote }}}
+            {{- include "log-anomaly.objectstoreEnv" . | nindent 12 }}
+          ports:
+            - {name: http, containerPort: 8000}
+          # Ready only once the pinned version is loaded and checked (startup can take
+          # a minute: download, gate check, warm-up).
+          startupProbe:
+            httpGet: {path: /health/live, port: http}
+            periodSeconds: 5
+            failureThreshold: 12
+          readinessProbe:
+            httpGet: {path: /health/ready, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health/live, port: http}
+            periodSeconds: 20
+          resources: {{- toYaml $v.resources | nindent 12 }}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp  # HOME and the model download; nothing else is writable
+          emptyDir: {sizeLimit: 512Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  labels: {app.kubernetes.io/name: api}
+spec:
+  selector: {app.kubernetes.io/name: api}
+  ports:
+    - {name: http, port: 8000, targetPort: http}

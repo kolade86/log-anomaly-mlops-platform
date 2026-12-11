@@ -1,0 +1,61 @@
+# Argo CD (chart argo-cd 10.20.9), installed by scripts/kind_up.sh: the only thing the
+# bootstrap installs (on EKS, Terraform does it). Everything else comes from Git.
+# Lean: no Dex, notifications or ApplicationSet controller; one replica each.
+
+global:
+  image:
+    tag: v3.6.6@sha256:f9e5538c04b2939ba54b4b880af4eeefd5cd8a87b4c64c8eb7bafb2e7fa057dc
+
+configs:
+  params:
+    server.insecure: true  # plain HTTP behind kubectl port-forward (no ingress, no domain)
+  cm:
+    timeout.reconciliation: 60s  # how often Git is polled (no webhook from GitHub)
+    # Sync waves wait for each child Application to be Healthy (Argo CD doesn't assess
+    # Applications by default): app-of-apps ordering.
+    resource.customizations.health.argoproj.io_Application: |
+      hs = {}
+      hs.status = "Progressing"
+      hs.message = ""
+      if obj.status ~= nil and obj.status.health ~= nil then
+        hs.status = obj.status.health.status
+        if obj.status.health.message ~= nil then
+          hs.message = obj.status.health.message
+        end
+      end
+      return hs
+
+dex:
+  enabled: false
+notifications:
+  enabled: false
+applicationSet:
+  replicas: 0  # no ApplicationSets here
+
+controller:
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: "1", memory: 768Mi}
+
+repoServer:
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {cpu: "1", memory: 512Mi}
+
+server:
+  resources:
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {cpu: 500m, memory: 256Mi}
+
+redis:
+  image:
+    repository: docker.io/library/redis  # the official image (the chart defaults to a mirror)
+    tag: 8.6.4-alpine@sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {cpu: 200m, memory: 128Mi}
+
+redisSecretInit:
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {cpu: 100m, memory: 64Mi}

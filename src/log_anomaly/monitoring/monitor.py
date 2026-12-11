@@ -19,7 +19,7 @@ from pathlib import Path
 import pandas as pd
 
 from log_anomaly.monitoring import SOURCES
-from log_anomaly.monitoring.drift import DriftResult, References, drift
+from log_anomaly.monitoring.drift import DriftResult, References, drift, dvc_key
 from log_anomaly.monitoring.lineage import Registry, VersionInfo
 from log_anomaly.monitoring.metrics import MonitorMetrics, Snapshot
 from log_anomaly.monitoring.quality import (
@@ -29,9 +29,22 @@ from log_anomaly.monitoring.quality import (
     model_records,
 )
 from log_anomaly.monitoring.settings import MonitorSettings
-from log_anomaly.monitoring.window import CaptureWindow
+from log_anomaly.monitoring.window import CaptureWindow, empty_frame
 
 log = logging.getLogger("log_anomaly.monitor")
+
+
+def fetch_labels(settings: MonitorSettings, store) -> Path:
+    """labels_path, downloaded first from the DVC remote if labels_dvc_md5 says so."""
+    path = Path(settings.labels_path)
+    if settings.labels_dvc_md5 and not path.exists():
+        body = store.get(settings.dvc_bucket, dvc_key(settings.labels_dvc_md5, settings.dvc_prefix))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".part")
+        tmp.write_bytes(body)
+        tmp.replace(path)
+        log.info("labels %s downloaded (%d bytes)", settings.labels_dvc_md5[:8], len(body))
+    return path
 
 
 class Monitor:
@@ -69,7 +82,7 @@ class Monitor:
                 settings.reference_rows,
                 settings.reference_seed,
             ),
-            lambda: load_labels(Path(settings.labels_path)),
+            lambda: load_labels(fetch_labels(settings, store)),
             metrics,
         )
 
@@ -102,7 +115,7 @@ class Monitor:
             records = self.window.load(now)
         except Exception as exc:
             fail("window", exc)
-            records = pd.DataFrame(columns=["source", "model_version", "features", "id"])
+            records = empty_frame()
         infos = self._versions(records) if len(records) else {}
         snap.set("window_seconds", "The window each cycle looks at.", s.monitor_window)
 
@@ -137,7 +150,7 @@ class Monitor:
         # drift, per version
         drift_out: list[DriftResult] = []
         try:
-            for version, part in model.groupby("model_version", sort=True):
+            for version, part in model.groupby("model_version", sort=True, observed=True):
                 info = infos.get(str(version))
                 reference = None
                 if info and info.features_md5 and len(part) >= s.drift_min_groups:

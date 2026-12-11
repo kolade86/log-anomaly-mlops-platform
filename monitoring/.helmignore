@@ -1,0 +1,5 @@
+# only the rules and dashboards are part of the chart
+alertmanager/
+grafana/provisioning/
+prometheus/prometheus.yml
+prometheus/tests/

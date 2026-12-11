@@ -1,0 +1,5 @@
+apiVersion: v2
+name: platform-base
+description: What the platform needs before any app - the external services (RDS and S3 stand-ins) and the priority classes.
+type: application
+version: 0.1.0

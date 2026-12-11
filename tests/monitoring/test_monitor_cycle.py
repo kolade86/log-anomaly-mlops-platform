@@ -207,3 +207,26 @@ def test_the_endpoints_answer(path):
     monitor, _ = make_monitor(store, metrics)
     with TestClient(create_app(monitor=monitor, metrics=metrics, run_loop=False)) as client:
         assert client.get(path).status_code == 200
+
+
+def test_the_labels_come_from_the_dvc_remote_when_asked(tmp_path):
+    from log_anomaly.monitoring.drift import dvc_key
+    from log_anomaly.monitoring.monitor import fetch_labels
+
+    store = FakeStore()
+    md5 = "e3f954a856ae5b8dd5054ae1f4989ea1"
+    store.put("dvc", dvc_key(md5), b"block_id,label\nblk_1,Anomaly\n")
+    settings = MonitorSettings(
+        labels_path=str(tmp_path / "labels" / "blocks.csv"), labels_dvc_md5=md5
+    )
+    path = fetch_labels(settings, store)
+    assert path.read_bytes() == b"block_id,label\nblk_1,Anomaly\n" and store.gets == 1
+    fetch_labels(settings, store)
+    assert store.gets == 1  # downloaded once
+
+
+def test_without_a_hash_the_labels_file_is_used_as_is(tmp_path):
+    from log_anomaly.monitoring.monitor import fetch_labels
+
+    settings = MonitorSettings(labels_path=str(tmp_path / "blocks.csv"))
+    assert fetch_labels(settings, FakeStore()) == tmp_path / "blocks.csv"

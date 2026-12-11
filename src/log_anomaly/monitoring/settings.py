@@ -29,6 +29,9 @@ class MonitorSettings(BaseSettings):
 
     # labels for live quality (blocks.csv: ground truth that "arrives later")
     labels_path: str = "/data/blocks.csv"
+    # If set and labels_path doesn't exist: fetch blocks.csv by its hash (dvc.lock) from
+    # the DVC remote into labels_path (on Kubernetes, where there's no host file to mount).
+    labels_dvc_md5: str = ""
 
     # drift: Evidently, against a sample of the served version's training features
     reference_rows: int = Field(5_000, gt=0)

@@ -1,0 +1,158 @@
+# kube-prometheus-stack on kind, trimmed lean: Prometheus, Alertmanager, Grafana, the
+# operator, kube-state-metrics and node-exporter; no scrapes or default alerts for
+# control-plane parts the cluster doesn't expose (or EKS doesn't let us scrape).
+# Our own rules and dashboards come from the log-anomaly-monitoring chart (monitoring/).
+# Images: the chart's default tags, pinned by digest (sha).
+
+crds:
+  enabled: true
+
+defaultRules:
+  create: true
+  rules:
+    etcd: false
+    kubeApiserverAvailability: false
+    kubeApiserverBurnrate: false
+    kubeApiserverHistogram: false
+    kubeApiserverSlos: false
+    kubeControllerManager: false
+    kubeProxy: false
+    kubeSchedulerAlerting: false
+    kubeSchedulerRecording: false
+    kubernetesStorage: false
+    windows: false
+
+windowsMonitoring:
+  enabled: false
+
+# not scraped: kind doesn't expose them, and on EKS AWS runs the control plane
+kubeApiServer:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false
+
+alertmanager:
+  config:
+    global:
+      resolve_timeout: 5m
+    route:
+      receiver: monitor-webhook
+      group_by: [alertname, model_version, source, job]
+      group_wait: 10s
+      group_interval: 30s
+      repeat_interval: 4h
+      routes:
+        - receiver: "null"  # the always-firing heartbeat of the default rules
+          matchers: ['alertname = "Watchdog"']
+    receivers:
+      - name: "null"
+      - name: monitor-webhook  # the monitor logs and counts every alert (POST /alerts)
+        webhook_configs:
+          - url: http://monitor.log-anomaly.svc:8080/alerts
+            send_resolved: true
+  alertmanagerSpec:
+    image:
+      tag: v0.35.1-distroless
+      sha: 5d57a25a99ac084a36319709404298a93cfe6f04b676724828457059aeb82983
+    retention: 24h
+    resources:
+      requests: {cpu: 10m, memory: 48Mi}
+      limits: {cpu: 200m, memory: 96Mi}
+
+grafana:
+  image:
+    tag: 13.4.0-distroless
+    sha: c8375d4bd9cdcf5c1fb69c501ed108a775df732778a7e1926f8570ab2b64b88c
+  admin:
+    existingSecret: grafana-admin  # created by scripts/kind_up.sh from .env
+    userKey: admin-user
+    passwordKey: admin-password
+  persistence:
+    enabled: false
+  grafana.ini:
+    analytics:
+      reporting_enabled: false
+      check_for_updates: false
+    users:
+      allow_sign_up: false
+    auth.anonymous:
+      enabled: false
+  resources:
+    requests: {cpu: 50m, memory: 192Mi}
+    limits: {cpu: 500m, memory: 384Mi}
+  sidecar:
+    image:
+      tag: 2.14.3
+      sha: 52d311dcedd587421a236c4d6c621f05614c40a51386e955e0699dca97ec0880
+    resources:
+      requests: {cpu: 10m, memory: 64Mi}
+      limits: {cpu: 200m, memory: 128Mi}
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: ALL
+    datasources:
+      enabled: true
+      uid: prometheus  # our dashboards name this UID (as in the compose provisioning)
+  testFramework:
+    enabled: false
+
+kube-state-metrics:
+  image:
+    tag: v2.21.0
+    sha: f087de8d12aa88c73469aaec9e72371c299bab95ee662144ba7a31ce848b0b47
+  resources:
+    requests: {cpu: 10m, memory: 48Mi}
+    limits: {cpu: 200m, memory: 128Mi}
+
+prometheus-node-exporter:
+  image:
+    tag: v1.13.1  # the chart adds -distroless
+    digest: sha256:dbc46b5381ae47c5634a6ad16d7b4862191979b0ba4f4cfbdee85e5aa2fcd1e3
+  resources:
+    requests: {cpu: 10m, memory: 24Mi}
+    limits: {cpu: 200m, memory: 64Mi}
+
+prometheusOperator:
+  admissionWebhooks:
+    enabled: false  # no cert-gen jobs; rules are checked by promtool in CI instead
+  tls:
+    enabled: false
+  image:
+    tag: v0.95.2
+    sha: 7986c2afa118c9dea07d01c5e1a29555824582e92f6ee8607591d1a7178acf29
+  prometheusConfigReloader:
+    image:
+      tag: v0.95.2
+      sha: cc74ddedad4ab1c49446971f6d51302ad4303d8660a2018af925c7f62c114304
+    resources:
+      requests: {cpu: 10m, memory: 24Mi}
+      limits: {cpu: 100m, memory: 48Mi}
+  resources:
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {cpu: 300m, memory: 192Mi}
+
+prometheus:
+  prometheusSpec:
+    image:
+      tag: v3.17.0-distroless
+      sha: 733d21052814f68f8d65a336342f7f6e946a9c0575cf5a61da8a5f81dec9dba7
+    retention: 2d
+    retentionSize: 1GB
+    scrapeInterval: 15s
+    evaluationInterval: 15s
+    # pick up every ServiceMonitor and PrometheusRule, not only this release's
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false
+    resources:
+      requests: {cpu: 100m, memory: 512Mi}
+      limits: {cpu: "1", memory: 1Gi}

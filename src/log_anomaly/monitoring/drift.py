@@ -19,6 +19,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from log_anomaly.monitoring.window import FEATURE_PREFIX
+
 log = logging.getLogger("log_anomaly.monitor")
 
 
@@ -67,8 +69,10 @@ class References:
 
 def current_features(records: pd.DataFrame, columns: tuple[str, ...]) -> pd.DataFrame:
     """The records' feature vectors as a frame (a missing feature counts as 0)."""
-    rows = [f if isinstance(f, dict) else {} for f in records["features"]]
-    return pd.DataFrame(rows).reindex(columns=list(columns)).fillna(0).astype("int64")
+    frame = records.reindex(columns=[FEATURE_PREFIX + c for c in columns])
+    frame = frame.fillna(0).astype("int64")
+    frame.columns = list(columns)
+    return frame.reset_index(drop=True)
 
 
 def evidently_drift(

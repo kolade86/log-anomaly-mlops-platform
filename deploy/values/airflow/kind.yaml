@@ -1,0 +1,113 @@
+# Apache Airflow (official chart 1.22.0) with the KubernetesExecutor: the scheduler,
+# the API server (UI, REST and execution API) and the DAG processor; every task runs in
+# its own pod. The metadata DB is the external Postgres (postgres.external, standing in
+# for RDS). Secrets come from scripts/kind_up.sh (from .env), never from Git.
+# Part A: deployed with no DAG runs yet.
+
+airflowVersion: "3.4.0"
+# our image (the DAG baked in), built and loaded by scripts/kind_images.sh; the default
+# for every Airflow container, the KubernetesExecutor's pod template included
+defaultAirflowRepository: log-anomaly/airflow
+defaultAirflowTag: "0000000"  # kind-image-tag
+images:
+  airflow:
+    pullPolicy: IfNotPresent  # loaded into the nodes with kind load, never pulled
+
+executor: KubernetesExecutor
+
+# no Celery, StatsD, PgBouncer or bundled Postgres; no triggerer (no deferrable tasks)
+redis:
+  enabled: false
+statsd:
+  enabled: false
+pgbouncer:
+  enabled: false
+postgresql:
+  enabled: false
+triggerer:
+  enabled: false
+createUserJob:
+  enabled: false  # SimpleAuthManager: the users come from config, not the DB
+
+data:
+  metadataSecretName: airflow-metadata  # key "connection": postgres.external
+fernetKeySecretName: airflow-fernet-key  # the same key as in compose: the DB is shared
+apiSecretKeySecretName: airflow-api-secret-key
+jwtSecretName: airflow-jwt-secret
+
+config:
+  core:
+    auth_manager: airflow.api_fastapi.auth.managers.simple.simple_auth_manager.SimpleAuthManager
+    simple_auth_manager_users: admin:admin
+    simple_auth_manager_passwords_file: /tmp/passwords.json
+    load_examples: "False"
+    dags_are_paused_at_creation: "False"  # schedule=None: runs only when triggered
+    parallelism: 4
+  api:
+    workers: 1
+
+securityContexts:
+  pod:
+    runAsNonRoot: true
+    runAsUser: 50000
+    runAsGroup: 0
+    fsGroup: 0
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    allowPrivilegeEscalation: false
+    capabilities: {drop: [ALL]}
+
+apiServer:
+  # the admin password file, written at start from the secret (as in compose)
+  args:
+    - bash
+    - -c
+    - >-
+      umask 077 &&
+      python -c 'import json, os; print(json.dumps({"admin": os.environ["AIRFLOW_ADMIN_PASSWORD"]}))'
+      > /tmp/passwords.json &&
+      exec airflow api-server
+  env:
+    - name: AIRFLOW_ADMIN_PASSWORD
+      valueFrom:
+        secretKeyRef: {name: airflow-admin, key: password}
+  resources:
+    requests: {cpu: 100m, memory: 384Mi}
+    limits: {cpu: "1", memory: 768Mi}
+
+scheduler:
+  terminationGracePeriodSeconds: 60  # time to stop cleanly (compose's 10 s ended in exit 137)
+  resources:
+    requests: {cpu: 100m, memory: 384Mi}
+    limits: {cpu: "1", memory: 768Mi}
+  logGroomerSidecar:
+    resources:
+      requests: {cpu: 10m, memory: 32Mi}
+      limits: {cpu: 100m, memory: 64Mi}
+
+dagProcessor:
+  enabled: true
+  terminationGracePeriodSeconds: 60
+  resources:
+    requests: {cpu: 50m, memory: 256Mi}
+    limits: {cpu: "1", memory: 512Mi}
+  logGroomerSidecar:
+    resources:
+      requests: {cpu: 10m, memory: 32Mi}
+      limits: {cpu: 100m, memory: 64Mi}
+
+migrateDatabaseJob:
+  useHelmHooks: false  # Argo CD runs it as a sync-wave job instead of a Helm hook
+  applyCustomEnv: false
+  jobAnnotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+  resources:
+    requests: {cpu: 50m, memory: 256Mi}
+    limits: {cpu: "1", memory: 512Mi}
+
+workers:
+  # the KubernetesExecutor's task pods (Part B sizes them and moves them to the training pool)
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {cpu: "1", memory: 1536Mi}
