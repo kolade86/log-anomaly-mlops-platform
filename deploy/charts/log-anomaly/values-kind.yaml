@@ -3,4 +3,4 @@ nodeSelector:
   pool: platform
 api:
   modelVersion: "6"  # the champion
-  replicas: 2
+  replicas: 0  # ApiDown proof: no API pod
