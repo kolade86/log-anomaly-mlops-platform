@@ -9,13 +9,13 @@ airflowVersion: "3.4.0"
 # our image (the DAG baked in), built and loaded by scripts/kind_images.sh; the default
 # for every Airflow container, the KubernetesExecutor's pod template included
 defaultAirflowRepository: log-anomaly/airflow
-defaultAirflowTag: "a6d08445d084"  # kind-image-tag
+defaultAirflowTag: "2498503427fb"  # kind-image-tag
 images:
   airflow:
     pullPolicy: IfNotPresent  # loaded into the nodes with kind load, never pulled
   pod_template:  # the KubernetesExecutor's task pods
     repository: log-anomaly/pipeline
-    tag: "a6d08445d084"  # kind-image-tag
+    tag: "2498503427fb"  # kind-image-tag
     pullPolicy: IfNotPresent
 
 # what the tasks read: the objectstore connection and two variables (as in compose);
