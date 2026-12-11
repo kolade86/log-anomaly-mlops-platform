@@ -1,4 +1,4 @@
 image:
-  tag: "0000000"  # kind-image-tag
+  tag: "3dae7923a8ed"  # kind-image-tag
 nodeSelector:
   pool: platform

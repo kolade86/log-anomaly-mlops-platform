@@ -8,7 +8,7 @@ airflowVersion: "3.4.0"
 # our image (the DAG baked in), built and loaded by scripts/kind_images.sh; the default
 # for every Airflow container, the KubernetesExecutor's pod template included
 defaultAirflowRepository: log-anomaly/airflow
-defaultAirflowTag: "0000000"  # kind-image-tag
+defaultAirflowTag: "3dae7923a8ed"  # kind-image-tag
 images:
   airflow:
     pullPolicy: IfNotPresent  # loaded into the nodes with kind load, never pulled
