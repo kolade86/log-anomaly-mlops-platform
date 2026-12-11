@@ -37,9 +37,9 @@ securityContext:
   readOnlyRootFilesystem: true
   capabilities: {drop: [ALL]}
 
-resources:
-  requests: {cpu: 100m, memory: 512Mi}
-  limits: {cpu: "1", memory: 1Gi}
+resources:  # measured on kind: ~735 MB anonymous with 2 workers (parent ~260, workers ~310-350)
+  requests: {cpu: 100m, memory: 768Mi}
+  limits: {cpu: "1", memory: 1280Mi}
 
 nodeSelector: {}
 tolerations: []

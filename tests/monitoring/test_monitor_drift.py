@@ -62,3 +62,18 @@ def test_the_reference_comes_from_the_dvc_remote_once(tmp_path):
     refs2 = References(store, "dvc", "", tmp_path, rows=20, seed=0)  # a new process
     assert refs2.get(md5, COLUMNS).equals(sample)  # the same sample, from the disk cache
     assert store.gets == 1
+
+
+def test_the_reference_sample_is_real_rows_of_the_file(tmp_path):
+    store = FakeStore()
+    md5 = "0123456789abcdef0123456789abcdef"
+    full = features(50, 0).assign(block_id=[f"b{i}" for i in range(50)], label=0)
+    buf = io.BytesIO()
+    full.to_parquet(buf)
+    store.put("dvc", dvc_key(md5), buf.getvalue())
+    sample = References(store, "dvc", "", tmp_path, rows=20, seed=1).get(md5, COLUMNS)
+    rows = {tuple(r) for r in full[list(COLUMNS)].itertuples(index=False)}
+    assert all(tuple(r) in rows for r in sample.itertuples(index=False))
+    assert len(sample) == 20
+    small = References(store, "dvc", "", tmp_path / "b", rows=500, seed=1).get(md5, COLUMNS)
+    assert len(small) == 50  # fewer rows than asked for: all of them
