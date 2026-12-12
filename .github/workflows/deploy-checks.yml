@@ -3,14 +3,17 @@ name: deploy-checks
 # The Kubernetes and monitoring configuration, offline: helm lint and render of our
 # charts with their kind and eks values, the resource budget against t3.medium node pools
 # (every Application rendered, the pinned third-party charts too), promtool and amtool.
-# The Grafana dashboards (valid JSON, the provisioned datasource UID, known recording
-# rules) are checked by tests/test_monitoring_config.py in unit-tests.
+# infra_tests/deploy checks the values for kind and EKS, the Airflow version pin, the
+# Grafana dashboards and the alert rules.
 on:
   pull_request:
     branches: [main]
     paths:
       - deploy/**
       - monitoring/**
+      - infra_tests/deploy/**
+      - compose.yaml                  # infra_tests/deploy checks its ports and image pins
+      - docker/airflow/Dockerfile     # the Airflow version the chart must match
       - scripts/check_budget.py
       - terraform/environments/dev/variables.tf  # the eks budget reads the node defaults
       - .github/workflows/deploy-checks.yml
@@ -65,8 +68,11 @@ jobs:
           helm lint deploy/argocd/apps --set repoURL=https://example.invalid/repo.git
           helm lint deploy/argocd/root --set repoURL=https://example.invalid/repo.git
 
-      - name: Set up the budget check
-        run: pip install -q pyyaml==6.0.4
+      - name: Set up the budget check and the tests
+        run: pip install -q pyyaml==6.0.4 pytest==9.2.0
+
+      - name: pytest infra_tests/deploy
+        run: pytest -q infra_tests/deploy
 
       # fails if a container has no requests or limits, or a pod or a pool doesn't fit
       - name: Resource budget (kind)

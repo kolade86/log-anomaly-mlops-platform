@@ -2,12 +2,13 @@ name: images
 
 # Our five images: api, monitor, mlflow, airflow, pipeline (the task pods).
 #   pull request: build each one, run its own checks, scan it with Trivy; nothing pushed.
-#   push to main, or manual: the same, then push to ECR (the "build" environment, the
-#     github-build role through OIDC), tagged with scripts/image_tag.sh: the last commit
-#     that changed an image input. Tags are immutable: one already in ECR is skipped.
-#     The push is skipped when no sandbox is active (repository variable SANDBOX_ACTIVE).
+#   push to main (an image input changed), or manual: only while a sandbox is active
+#     (repository variable SANDBOX_ACTIVE = "true"; otherwise every job is skipped, no
+#     build-only runs): build, check, scan, then push to ECR (the "build" environment,
+#     the github-build role through OIDC), tagged with scripts/image_tag.sh: the last
+#     commit that changed an image input. Tags are immutable: one already in ECR is skipped.
 # The paths are the image inputs of scripts/lib/images.sh: the whole repo except docs,
-# deploy, monitoring, scripts, .github and terraform.
+# deploy, monitoring, scripts, .github, terraform and infra_tests.
 on:
   pull_request:
     branches: [main]
@@ -19,6 +20,7 @@ on:
       - '!scripts/**'
       - '!.github/**'
       - '!terraform/**'
+      - '!infra_tests/**'
       - scripts/lib/images.sh
       - scripts/image_tag.sh
       - scripts/check_serve_deps.py
@@ -33,6 +35,7 @@ on:
       - '!scripts/**'
       - '!.github/**'
       - '!terraform/**'
+      - '!infra_tests/**'
       - scripts/lib/images.sh
       - scripts/image_tag.sh
       - scripts/check_serve_deps.py
@@ -46,8 +49,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # every other job needs this one: skipped here, skipped everywhere
   tag:
     name: image tag
+    if: github.event_name == 'pull_request' || vars.SANDBOX_ACTIVE == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -172,6 +177,7 @@ jobs:
 
   serve-deps:
     name: Slim serving install (clean virtualenv)
+    if: github.event_name == 'pull_request' || vars.SANDBOX_ACTIVE == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -190,18 +196,6 @@ jobs:
           python -m venv /tmp/serve
           /tmp/serve/bin/pip install -q ".[serve]"
           /tmp/serve/bin/python scripts/check_serve_deps.py
-
-  no-push:
-    name: push to ECR (skipped, no sandbox)
-    needs: [tag, build, serve-deps]
-    if: github.event_name != 'pull_request' && vars.SANDBOX_ACTIVE != 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    permissions: {}
-    steps:
-      - name: Say why
-        run: |
-          echo "No sandbox is active (SANDBOX_ACTIVE isn't \"true\"): images built and scanned, not pushed." >> "$GITHUB_STEP_SUMMARY"
 
   push:
     name: push ${{ matrix.name }} to ECR

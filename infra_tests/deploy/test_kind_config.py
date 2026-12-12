@@ -5,7 +5,7 @@ from pathlib import Path
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 DOCKERFILE = ROOT / "docker/airflow/Dockerfile"
 AIRFLOW_VALUES = ROOT / "deploy/values/airflow/values.yaml"  # shared by kind and EKS
 AIRFLOW_KIND = ROOT / "deploy/values/airflow/kind.yaml"

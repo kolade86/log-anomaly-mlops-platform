@@ -1,18 +1,35 @@
-"""The EKS deployment agrees with itself and with kind (no cluster, no AWS, no helm)."""
+"""The Terraform root (terraform/environments/dev) and its modules: the sandbox's limits,
+the IAM roles, no account ID, and agreement with the charts and images they serve.
+Run by the terraform-checks workflow (no AWS, no Terraform needed)."""
 
 import re
 from pathlib import Path
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 TF = ROOT / "terraform"
 DEV = TF / "environments/dev"
 ACCOUNT_ID = re.compile(r"(?<![0-9a-f])[0-9]{12}(?![0-9a-f])")  # not inside a digest
+ARN_WITH_ACCOUNT = re.compile(r"arn:aws:[a-z0-9-]+:[a-z0-9-]*:[0-9]")
+LOCAL_ONLY = ("backend.hcl", "terraform.tfvars")  # gitignored: they name the account on purpose
+
+
+def assert_no_account_ids(paths):
+    for path in paths:
+        if ".terraform" in path.parts or path.name == ".terraform.lock.hcl":
+            continue
+        if path.name in LOCAL_ONLY or path.suffix == ".tfvars":
+            continue
+        if path.name.endswith(".tftest.hcl"):
+            continue  # mocked IDs (123456789012), on purpose
+        text = path.read_text()
+        assert not ACCOUNT_ID.search(text), path
+        assert not ARN_WITH_ACCOUNT.search(text), path
 
 
 def tf_text() -> str:
-    return "\n".join(p.read_text() for p in TF.rglob("*.tf"))
+    return "\n".join(p.read_text() for p in TF.rglob("*.tf") if ".terraform" not in p.parts)
 
 
 def test_pod_identities_name_the_service_accounts_the_charts_use():
@@ -42,16 +59,12 @@ def test_pod_identities_name_the_service_accounts_the_charts_use():
     assert eso["serviceAccount"]["name"] == "external-secrets"
 
 
-def test_ecr_repositories_are_our_images_and_the_workflow_builds_them_all():
+def test_ecr_repositories_are_our_images():
     images = (ROOT / "scripts/lib/images.sh").read_text()
     names = re.findall(r'^\s+"([a-z]+)\|', images, re.M)
     main = (DEV / "main.tf").read_text()
     repos = re.search(r'for i in \[([^\]]+)\] : "\$\{local.name\}/\$\{i\}"', main).group(1)
     assert sorted(re.findall(r'"([a-z]+)"', repos)) == sorted(names)
-    wf = yaml.safe_load((ROOT / ".github/workflows/images.yml").read_text())
-    for job in ("build", "push"):
-        built = [i["name"] for i in wf["jobs"][job]["strategy"]["matrix"]["include"]]
-        assert sorted(built) == sorted(names), job
 
 
 def test_argocd_is_the_same_chart_and_values_on_kind_and_eks():
@@ -67,43 +80,6 @@ def test_argocd_is_the_same_chart_and_values_on_kind_and_eks():
     assert "deploy/argocd/root" in kind_up
 
 
-def test_every_chart_has_eks_values():
-    for chart in ("platform-base", "mlflow", "log-anomaly"):
-        assert (ROOT / f"deploy/charts/{chart}/values-eks.yaml").is_file(), chart
-    for app in ("airflow", "argo-rollouts", "kube-prometheus-stack", "metrics-server"):
-        for f in ("values.yaml", "kind.yaml", "eks.yaml"):
-            assert (ROOT / f"deploy/values/{app}/{f}").is_file(), f"{app}/{f}"
-    for f in ("values.yaml", "eks.yaml"):  # ESO: EKS only (kind has no Secrets Manager)
-        assert (ROOT / f"deploy/values/external-secrets/{f}").is_file(), f
-
-
-def test_task_pods_get_no_database_credentials_on_eks():
-    shared = yaml.safe_load((ROOT / "deploy/values/airflow/values.yaml").read_text())
-    template = shared["podTemplate"]
-    assert "secretKeyRef" not in template.split("{{- if")[0]
-    assert "unused.invalid" in template  # a dummy URL: task pods never reach the database
-    eks = yaml.safe_load((ROOT / "deploy/values/airflow/eks.yaml").read_text())
-    assert [s["envName"] for s in eks.get("secret", [])] == [
-        "AIRFLOW__DATABASE__SQL_ALCHEMY_CONN_ASYNC"
-    ]
-
-
-def test_eks_uses_no_volumes_and_no_object_store_keys():
-    kps = yaml.safe_load((ROOT / "deploy/values/kube-prometheus-stack/eks.yaml").read_text())
-    assert "emptyDir" in kps["prometheus"]["prometheusSpec"]["storageSpec"]
-    shared = yaml.safe_load((ROOT / "deploy/values/kube-prometheus-stack/values.yaml").read_text())
-    assert shared["grafana"]["persistence"]["enabled"] is False
-    apps = yaml.safe_load((ROOT / "deploy/charts/log-anomaly/values-eks.yaml").read_text())
-    assert apps["s3EndpointUrl"] == "" and apps["objectstoreSecretName"] == ""
-    mlflow = yaml.safe_load((ROOT / "deploy/charts/mlflow/values-eks.yaml").read_text())
-    assert mlflow["s3EndpointUrl"] == ""
-    airflow = yaml.safe_load((ROOT / "deploy/values/airflow/eks.yaml").read_text())
-    assert airflow["config"]["logging"]["remote_logging"] == "True"
-    assert airflow["config"]["kubernetes_executor"]["delete_worker_pods"] == "True"
-    assert "PersistentVolumeClaim" not in tf_text()
-    assert "aws-ebs-csi-driver" not in tf_text()
-
-
 def test_terraform_avoids_what_the_sandbox_forbids():
     text = tf_text()
     for forbidden in ("aws_nat_gateway", "aws_eip", "aws_iam_user", "aws_iam_access_key",
@@ -111,6 +87,9 @@ def test_terraform_avoids_what_the_sandbox_forbids():
         assert forbidden not in text, forbidden
     assert 'capacity_type   = "ON_DEMAND"' in text
     assert "manage_master_user_password = true" in text
+    # no persistent volumes on EKS (the EBS CSI driver isn't on the sandbox's list)
+    assert "PersistentVolumeClaim" not in text
+    assert "aws-ebs-csi-driver" not in text
 
 
 def test_iam_roles_fit_the_sandbox_limit():
@@ -156,49 +135,6 @@ def test_no_terraform_input_names_the_account():
         assert not re.search(r'variable "[a-z_]*account[a-z_]*"', module.read_text()), module
 
 
-def test_workflows_pin_actions_and_scope_permissions():
-    for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
-        text = path.read_text()
-        for ref in re.findall(r"uses:\s*(\S+)", text):
-            assert re.search(r"@[0-9a-f]{40}$", ref), f"{path.name}: {ref} not pinned by SHA"
-        wf = yaml.safe_load(text)
-        assert wf["permissions"] == {}, f"{path.name}: top-level permissions must be empty"
-        for name, job in wf["jobs"].items():
-            assert "permissions" in job, f"{path.name}: job {name} sets no permissions"
-            perms = job["permissions"] or {}
-            if perms.get("id-token") == "write":  # AWS through OIDC: only behind an environment
-                assert job.get("environment"), f"{path.name}: job {name}"
-            assert perms.get("contents", "read") == "read", f"{path.name}: job {name}"
-
-
-def test_aws_jobs_skip_without_a_sandbox_and_use_their_own_environment():
-    expected = {
-        "terraform-plan.yml": ("plan", "terraform-plan", "log-anomaly-github-terraform"),
-        "images.yml": ("push", "build", "log-anomaly-github-build"),
-    }
-    for file, (job_name, env, role) in expected.items():
-        wf = yaml.safe_load((ROOT / ".github/workflows" / file).read_text())
-        job = wf["jobs"][job_name]
-        assert job["environment"] == env, file
-        assert "vars.SANDBOX_ACTIVE == 'true'" in job["if"], file
-        assert f":role/{role}" in yaml.safe_dump(job), file
-    plan = (ROOT / ".github/workflows/terraform-plan.yml").read_text()
-    assert "-lock=false" in plan and "terraform apply" not in plan
-    oidc = (TF / "modules/github-oidc/main.tf").read_text()
-    for env in ("terraform-plan", "build"):
-        assert f'"{env}"' in oidc, env
-
-
-def test_nothing_account_specific_is_tracked():
-    for path in [*TF.rglob("*.tf"), *TF.rglob("*.example"), *TF.rglob("*.hcl"),
-                 *(ROOT / "deploy").rglob("*.yaml"), *(ROOT / ".github").rglob("*.yml"),
-                 *(ROOT / "scripts").rglob("*.sh")]:  # fmt: skip
-        if ".terraform" in path.parts or path.name == ".terraform.lock.hcl":
-            continue
-        if path.name in ("backend.hcl", "terraform.tfvars") or path.suffix == ".tfvars":
-            continue  # gitignored, local: they name the account on purpose
-        text = path.read_text()
-        if path.name.endswith(".tftest.hcl"):
-            continue  # mocked IDs (123456789012), on purpose
-        assert not ACCOUNT_ID.search(text), path
-        assert not re.search(r"arn:aws:[a-z0-9-]+:[a-z0-9-]*:[0-9]", text), path
+def test_nothing_account_specific_in_terraform():
+    assert_no_account_ids([*TF.rglob("*.tf"), *TF.rglob("*.example"), *TF.rglob("*.hcl"),
+                           *TF.rglob("*.sh")])  # fmt: skip

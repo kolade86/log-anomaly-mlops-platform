@@ -128,18 +128,29 @@ aws s3api delete-bucket --bucket "$B"
 
 ## The workflows
 
-None of them changes the infrastructure: you apply it locally.
+None of them changes the infrastructure: you apply it locally. Each runs only when its
+own files change, and only its own tests: the application's tests are in `tests/`, the
+infrastructure's in `infra_tests/<workflow's area>/`.
 
-| Workflow | Runs on | AWS | Permissions |
+| Workflow | Triggers | What it runs | AWS |
 |---|---|---|---|
-| `unit-tests` | every PR and push to main | none | `contents: read` |
-| `terraform-checks` | PRs touching `terraform/` | none (mocked providers) | `contents: read` |
-| `deploy-checks` | PRs touching `deploy/`, `monitoring/` | none | `contents: read` |
-| `images` | PRs and pushes to main touching an image input; manual | push job only: `github-build`, environment `build` | build: `contents: read`; push: `+ id-token: write` |
-| `terraform-plan` | PRs touching `terraform/`; manual | `github-terraform`, environment `terraform-plan`: a plan with the inputs of your last apply (read from the state), never an apply, no state lock | `contents: read`, `id-token: write` |
+| `unit-tests` | pull requests changing `src/`, `tests/`, `dags/`, `docker/`, `scripts/*.py`, `pyproject.toml`, `requirements*.txt`, `params.yaml`, `dvc.yaml`, `dvc.lock`, `.pre-commit-config.yaml` or the workflow | pre-commit (every file), `pytest tests` | none |
+| `terraform-checks` | pull requests changing `terraform/`, `infra_tests/terraform/` or the workflow | `terraform fmt`, `validate`, `terraform test` (mocked providers), tflint, `pytest infra_tests/terraform` | none |
+| `terraform-plan` | pull requests changing `terraform/`, `scripts/ci/tf_env.sh` or the workflow; manual | `terraform plan` with the inputs of your last apply (read from the state), never an apply, no state lock; skipped without `SANDBOX_ACTIVE` or before the first apply | `github-terraform`, environment `terraform-plan` |
+| `deploy-checks` | pull requests changing `deploy/`, `monitoring/`, `infra_tests/deploy/`, `compose.yaml`, `docker/airflow/Dockerfile`, `scripts/check_budget.py`, `terraform/environments/dev/variables.tf` or the workflow | helm lint (kind and eks), the resource budget (kind and eks), promtool, amtool, `pytest infra_tests/deploy` | none |
+| `repo-checks` | pull requests changing `scripts/`, `terraform/*.sh`, `.github/workflows/` or `infra_tests/repo/` | `pytest infra_tests/repo` (script modes and shebangs, pinned actions, permissions), shellcheck, actionlint | none |
+| `images` | pull requests changing an image input; pushes to main changing one; manual | pull request: build the 5 images, their checks, Trivy, the slim serving install; nothing pushed. Push to main or manual: **only while `SANDBOX_ACTIVE` is `true`** (otherwise every job is skipped): the same, then push to ECR | push job only: `github-build`, environment `build` |
 
-The AWS jobs skip cleanly while `SANDBOX_ACTIVE` isn't `true`. `AWS_ACCOUNT_ID` and
-`AWS_REGION` come from repository variables, set each session, never from Git.
+An image input is any file outside `docs/`, `deploy/`, `monitoring/`, `scripts/`,
+`.github/`, `terraform/` and `infra_tests/` (plus the image scripts and the workflow
+itself): the same rule as the image tag (`scripts/image_tag.sh`).
+
+Every action is pinned by commit SHA, top-level permissions are empty, and each job asks
+only for what it uses (`contents: read`; `id-token: write` only for the AWS jobs, behind
+their environments). `AWS_ACCOUNT_ID` and `AWS_REGION` come from repository variables,
+set each session, never from Git.
+
+To run every test locally: `pytest tests infra_tests`.
 
 ## What runs where
 

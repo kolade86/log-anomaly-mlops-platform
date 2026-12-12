@@ -12,7 +12,7 @@ IMAGES=(
 )
 # Everything an image may be built from: the repo, minus folders that never go into one.
 INPUTS=(. ':(exclude)docs' ':(exclude)deploy' ':(exclude)monitoring' ':(exclude)scripts'
-        ':(exclude).github' ':(exclude)terraform')
+        ':(exclude).github' ':(exclude)terraform' ':(exclude)infra_tests')
 
 # The tag: the last commit that changed an image input (12 hex digits).
 inputs_tag() { git log -1 --format=%h --abbrev=12 -- "${INPUTS[@]}"; }

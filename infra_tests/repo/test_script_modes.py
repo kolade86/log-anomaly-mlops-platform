@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CALLED = re.compile(r"(?<![\w/.-])((?:scripts|terraform|docker)/[\w./-]+\.sh)\b")
 
 pytestmark = pytest.mark.skipif(
