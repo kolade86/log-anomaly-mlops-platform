@@ -33,7 +33,11 @@ for tool in docker kind kubectl helm; do
   command -v "$tool" >/dev/null || die "$tool is not installed"
 done
 [ -f .env ] || die ".env is missing (copy .env.example)"
-set -a; . ./.env; set +a
+# .env is gitignored, so shellcheck can't follow it (CI has none)
+set -a
+# shellcheck source=/dev/null
+. ./.env
+set +a
 
 step "external services: objectstore and postgres (compose)"
 docker compose up -d --wait objectstore postgres

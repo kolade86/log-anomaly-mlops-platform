@@ -8,6 +8,7 @@ on:
     paths:
       - scripts/**
       - terraform/*.sh
+      - docker/**/*.sh
       - .github/workflows/**
       - infra_tests/repo/**
 
@@ -41,11 +42,9 @@ jobs:
           pip install -q pytest==9.2.0 pyyaml==6.0.4
           pytest -q infra_tests/repo
 
-      - name: shellcheck (pinned image)
-        run: |
-          docker run --rm -v "$PWD:/mnt" -w /mnt \
-            koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149 \
-            -x scripts/*.sh scripts/lib/*.sh scripts/ci/*.sh terraform/*.sh
+      # the same script, image, severity and files as a local run
+      - name: shellcheck (every tracked *.sh, pinned image)
+        run: bash scripts/ci/shellcheck.sh
 
       - name: actionlint (pinned image)
         run: |
