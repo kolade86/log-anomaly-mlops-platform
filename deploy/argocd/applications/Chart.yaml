@@ -1,0 +1,5 @@
+apiVersion: v2
+name: applications
+description: The three Argo CD Applications (log-anomaly, mlflow, airflow) - what Argo CD deploys from Git. Installed by the bootstrap (Terraform on EKS, scripts/kind_up.sh on kind).
+type: application
+version: 0.1.0

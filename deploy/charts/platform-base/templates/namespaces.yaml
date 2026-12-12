@@ -1,4 +1,5 @@
-{{- /* EKS: ESO writes Secrets into these before their apps (later waves) create them */}}
+{{- /* Terraform (EKS) or scripts/kind_up.sh (kind) owns the namespaces: the Applications
+     don't create them (CreateNamespace=false), and Secrets go in before the apps start. */}}
 {{- range .Values.namespaces }}
 ---
 apiVersion: v1

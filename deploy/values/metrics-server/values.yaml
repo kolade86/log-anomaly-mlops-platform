@@ -1,4 +1,5 @@
-# metrics-server (chart metrics-server 3.14.0): `kubectl top` and, later, the HPA.
+# metrics-server (chart pinned in deploy/addons.yaml), kind only: `kubectl top` and,
+# later, the HPA. EKS runs it as a managed add-on (terraform/environments/dev).
 image:
   tag: v0.9.0@sha256:d9862115e7c7881280d3d75ca26bda8ffc0fc213315979575bf23ce9826205c0
 resources:

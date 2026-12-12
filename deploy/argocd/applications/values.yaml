@@ -1,0 +1,34 @@
+# The rule: Argo CD deploys what CI builds; the bootstrap (Terraform on EKS,
+# scripts/kind_up.sh on kind) installs everything else, these Applications included.
+# Each Application syncs a chart from this repo at targetRevision, with
+# values-<env>.yaml (or <env>.yaml) holding the environment's differences, the image tag
+# included: Git says what runs (scripts/set_image_tag.sh writes it; stage 11: CI).
+
+repoURL: ""          # this repository (set by the bootstrap: it names the owner)
+targetRevision: main
+env: kind            # kind or eks
+
+# EKS only, from Terraform: what Git can't know. Never the image tag.
+facts: {}
+#   region:          us-east-1
+#   ecrRegistry:     <account-id>.dkr.ecr.<region>.amazonaws.com
+#   buckets:         {dvc, mlflow, capture, airflowLogs}
+#   secretStore:     the ClusterSecretStore's name (platform-base, also from Terraform)
+#   secretsPrefix:   our secrets' name prefix in Secrets Manager (log-anomaly/)
+#   rdsMasterSecret: the RDS master user's secret (ARN, made by RDS), for db-setup
+
+# The official Airflow chart, pinned (our values: deploy/values/airflow/)
+airflowChart:
+  repoURL: https://airflow.apache.org
+  chart: airflow
+  version: 1.22.0
+
+# Every Application: automated, with prune and self-heal; namespaces are the bootstrap's
+# (CreateNamespace=false). No ServerSideApply: none of these charts installs a CRD
+# (infra_tests/deploy/test_argocd_applications.py).
+syncPolicy:
+  automated: {prune: true, selfHeal: true}
+  syncOptions: [CreateNamespace=false]
+  retry:
+    limit: 10
+    backoff: {duration: 10s, factor: 2, maxDuration: 3m}

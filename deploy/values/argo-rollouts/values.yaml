@@ -1,5 +1,6 @@
-# Argo Rollouts (chart argo-rollouts 2.43.12): the controller only. The canary itself
-# comes in stage 12; here it just has to be installed and healthy.
+# Argo Rollouts (chart pinned in deploy/addons.yaml, installed by the bootstrap): the
+# controller only. The canary itself comes in stage 12; here it just has to be installed
+# and healthy.
 controller:
   replicas: 1
   image:

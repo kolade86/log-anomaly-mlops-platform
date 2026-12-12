@@ -3,9 +3,11 @@
     python scripts/check_budget.py --rendered [--env kind|eks]   # CI: renders every app (helm)
     python scripts/check_budget.py --live [--env kind|eks]       # the current kube context
 
-Rendered: renders the app of apps (deploy/argocd/apps) and every Application in it, the
-same charts, versions and values Argo CD uses, then sums the pods' requests per node
-pool. Live: sums the requests of the pods running in the cluster, per node and per pool.
+Rendered: renders what the bootstrap installs (Terraform on EKS, scripts/kind_up.sh on
+kind: the add-ons pinned in deploy/addons.yaml, and platform-base) and every Application
+it installs (deploy/argocd/applications), with the same charts, versions and values, then
+sums the pods' requests per node pool. Live: sums the requests of the pods running in the
+cluster, per node and per pool.
 
 Fails (exit 1) if:
 - a container (init containers included) has no CPU or memory request, or no CPU or
@@ -62,19 +64,24 @@ POOLS = {"platform": GEN.PLATFORM_WORKERS, "training": GEN.TRAINING_WORKERS}
 # EKS: a t3.medium's memory capacity as the kubelet reports it, and the reservation
 T3_MEDIUM_CAPACITY_KI = 3_943_368
 TF_VARIABLES = ROOT / "terraform/environments/dev/variables.tf"
-# Example facts for rendering the eks apps (Terraform passes the real ones)
+# Example values from Terraform for rendering EKS (it passes the real ones): the
+# Applications' facts, and platform-base's
 EKS_FACTS = {
     "region": "us-east-1",
     "ecrRegistry": "123456789012.dkr.ecr.us-east-1.amazonaws.com",
-    "imageTag": "0123456789ab",
-    "rdsEndpoint": "log-anomaly.example.us-east-1.rds.amazonaws.com",
     "buckets": {"dvc": "log-anomaly-123456789012-dvc", "mlflow": "log-anomaly-123456789012-mlflow",
                 "capture": "log-anomaly-123456789012-capture",
                 "airflowLogs": "log-anomaly-123456789012-airflow-logs"},
-    "rdsMasterSecretArn": "arn:aws:secretsmanager:us-east-1:123456789012:secret:rds!db-example",
+    "secretStore": "aws-secrets-manager",
     "secretsPrefix": "log-anomaly/",
-    "metricsServerAddon": True,
+    "rdsMasterSecret": "arn:aws:secretsmanager:us-east-1:123456789012:secret:rds!db-example",
 }  # fmt: skip
+EKS_PLATFORM = {
+    "external": {"postgres": {"externalName": "log-anomaly.example.us-east-1.rds.amazonaws.com"}},
+    "externalSecrets": {"store": "aws-secrets-manager", "region": "us-east-1",
+                        "prefix": "log-anomaly/"},
+}  # fmt: skip
+ADDONS = yaml.safe_load((ROOT / "deploy/addons.yaml").read_text())
 # EKS's managed add-ons: pods on our nodes that no chart of ours renders. Requests as the
 # add-ons ship them for 1.37 (estimates where noted; --live measures the real ones).
 #   name, kind, pool ("daemon": every node), replicas, cpu (m), memory (Mi)
@@ -212,51 +219,78 @@ def helm_template(args: list[str]) -> list[dict]:
     return [d for d in yaml.load_all(out, Loader=_Loader) if isinstance(d, dict)]
 
 
-def render_apps(env: str) -> list[tuple[str, list[dict]]]:
-    args = ["root", "deploy/argocd/apps", "--set", f"env={env}",
+def _values_file(name: str, values: dict) -> str:
+    """Inline values (Terraform's, an Application's valuesObject) as a file for helm."""
+    path = ROOT / ".budget" / f"{name}.json"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(values))
+    return str(path)
+
+
+def render_bootstrap(env: str) -> list[tuple[str, list[dict]]]:
+    """What Terraform (EKS) or kind_up.sh (kind) installs: the add-ons and platform-base."""
+    rendered = []
+    for name, addon in ADDONS.items():
+        if env not in addon["envs"]:
+            continue
+        args = [name, addon["chart"], "--repo", addon["repo"], "--version", str(addon["version"]),
+                "-n", addon["namespace"]]  # fmt: skip
+        for f in ("values.yaml", f"{env}.yaml"):
+            if (ROOT / "deploy/values" / name / f).is_file():
+                args += ["-f", f"deploy/values/{name}/{f}"]
+        rendered.append((name, helm_template(args)))
+    args = ["platform-base", "deploy/charts/platform-base", "-n", "kube-system",
+            "-f", f"deploy/charts/platform-base/values-{env}.yaml"]  # fmt: skip
+    if env == "eks":
+        args += ["-f", _values_file("platform-base", EKS_PLATFORM)]
+    rendered.append(("platform-base", helm_template(args)))
+    return rendered
+
+
+def applications(env: str) -> list[dict]:
+    """The Applications the bootstrap installs (deploy/argocd/applications)."""
+    args = ["applications", "deploy/argocd/applications", "-n", "argocd", "--set", f"env={env}",
             "--set", "repoURL=https://example.invalid/repo.git"]  # fmt: skip
     if env == "eks":
         args += ["--set-json", f"facts={json.dumps(EKS_FACTS)}"]
-    root = helm_template(args)
-    # Argo CD itself: installed by the bootstrap (scripts/kind_up.sh), not from the apps
-    version = re.search(r"^ARGOCD_CHART_VERSION=(\S+)", (ROOT / "scripts/kind_up.sh").read_text(),
-                        re.M).group(1)  # fmt: skip
-    rendered = [("argocd", helm_template([
-        "argocd", "argo-cd", "--repo", "https://argoproj.github.io/argo-helm",
-        "--version", version, "-n", "argocd", "-f", "deploy/argocd/values.yaml",
-    ]))]  # fmt: skip
-    for app in root:
-        if app.get("kind") != "Application":
+    return [d for d in helm_template(args) if d.get("kind") == "Application"]
+
+
+def render_application(app: dict) -> list[dict]:
+    """An Application's resources, as Argo CD renders them: every source but the values ref."""
+    name, spec = app["metadata"]["name"], app["spec"]
+    ns = spec["destination"]["namespace"]
+    docs = []
+    for src in spec.get("sources") or [spec["source"]]:
+        if "ref" in src:
             continue
-        name, spec = app["metadata"]["name"], app["spec"]
-        ns = spec["destination"]["namespace"]
-        sources = spec.get("sources") or [spec["source"]]
-        chart = next(s for s in sources if "ref" not in s)
-        values = [
-            v.replace("$values/", "")
-            for s in sources
-            if "ref" not in s
-            for v in (s.get("helm") or {}).get("valueFiles", [])
-        ]
-        # the facts the root Application passes on (EKS), after the value files
-        inline = (chart.get("helm") or {}).get("valuesObject")
-        if name == "log-anomaly":
+        helm = src.get("helm") or {}
+        release = helm.get("releaseName", name)
+        values = [v.replace("$values/", "") for v in helm.get("valueFiles", [])]
+        if "chart" in src:
+            args = [release, src["chart"], "--repo", src["repoURL"],
+                    "--version", src["targetRevision"], "-n", ns]  # fmt: skip
+            args += [a for v in values for a in ("-f", v)]
+        else:
+            args = [release, src["path"], "-n", ns]
+            args += [a for v in values for a in ("-f", f"{src['path']}/{v}")]
+        # Terraform's values (EKS), after the value files
+        inline = helm.get("valuesObject")
+        if release == "log-anomaly":
             # count the API as serving, even where no model is pinned yet (EKS before
             # the first training run): the budget must hold once it is
             inline = {**(inline or {}), "api": {"modelVersion": "1"}}
-        if "chart" in chart:
-            args = [name, chart["chart"], "--repo", chart["repoURL"],
-                    "--version", chart["targetRevision"], "-n", ns]  # fmt: skip
-            args += [a for v in values for a in ("-f", v)]
-        else:
-            args = [name, chart["path"], "-n", ns]
-            args += [a for v in values for a in ("-f", f"{chart['path']}/{v}")]
         if inline:
-            facts_file = ROOT / ".budget" / f"{name}.json"
-            facts_file.parent.mkdir(exist_ok=True)
-            facts_file.write_text(json.dumps(inline))
-            args += ["-f", str(facts_file)]
-        rendered.append((name, helm_template(args)))
+            args += ["-f", _values_file(release, inline)]
+        docs += helm_template(args)
+    return docs
+
+
+def render_apps(env: str, include_bootstrap: bool = True) -> list[tuple[str, list[dict]]]:
+    """(name, resources) for the bootstrap's releases and for every Application."""
+    rendered = render_bootstrap(env) if include_bootstrap else []
+    for app in applications(env):
+        rendered.append((app["metadata"]["name"], render_application(app)))
     return rendered
 
 

@@ -80,7 +80,7 @@ jobs:
           terraform plan -input=false -no-color -lock=false | tee plan.txt
           {
             echo "## terraform plan (dev)"
-            echo "Planned with the inputs of the last apply (install_argocd: $TF_VAR_install_argocd, image tag: \`${TF_VAR_image_tag:-none}\`)."
+            echo "Planned with the inputs of the last apply (install_argocd: $TF_VAR_install_argocd)."
             echo
             grep -E '^(Plan:|No changes\.)' plan.txt || true
             echo

@@ -2,7 +2,8 @@ name: deploy-checks
 
 # The Kubernetes and monitoring configuration, offline: helm lint and render of our
 # charts with their kind and eks values, the resource budget against t3.medium node pools
-# (every Application rendered, the pinned third-party charts too), promtool and amtool.
+# (the bootstrap's add-ons and every Application rendered, the pinned third-party charts
+# too), promtool and amtool.
 # infra_tests/deploy checks the values for kind and EKS, the Airflow version pin, the
 # Grafana dashboards and the alert rules.
 on:
@@ -54,19 +55,20 @@ jobs:
           helm lint deploy/charts/platform-base -f deploy/charts/platform-base/values-kind.yaml
           helm lint deploy/charts/mlflow -f deploy/charts/mlflow/values-kind.yaml
           helm lint deploy/charts/log-anomaly -f deploy/charts/log-anomaly/values-kind.yaml
-          # eks: with example facts (the root Application passes the real ones)
+          # eks: with example values for what Terraform passes (never the image tag: Git)
           helm lint deploy/charts/platform-base -f deploy/charts/platform-base/values-eks.yaml \
             --set external.postgres.externalName=db.example.invalid \
-            --set externalSecrets.region=us-east-1 \
-            --set externalSecrets.prefix=log-anomaly/ --set externalSecrets.rdsMasterSecret=rds-example
+            --set externalSecrets.store=aws-secrets-manager --set externalSecrets.region=us-east-1 \
+            --set externalSecrets.prefix=log-anomaly/
           helm lint deploy/charts/mlflow -f deploy/charts/mlflow/values-eks.yaml \
-            --set image.repository=registry.example.invalid/log-anomaly/mlflow --set image.tag=0123456789ab
+            --set image.repository=registry.example.invalid/log-anomaly/mlflow \
+            --set externalSecrets.store=aws-secrets-manager --set externalSecrets.prefix=log-anomaly/ \
+            --set externalSecrets.rdsMasterSecret=rds-example
           helm lint deploy/charts/log-anomaly -f deploy/charts/log-anomaly/values-eks.yaml \
-            --set imageRegistry=registry.example.invalid/ --set imageTag=0123456789ab \
-            --set-string api.modelVersion=1
+            --set imageRegistry=registry.example.invalid/ --set-string api.modelVersion=1
+          helm lint deploy/charts/airflow-secrets --set store=aws-secrets-manager --set prefix=log-anomaly/
           helm lint monitoring
-          helm lint deploy/argocd/apps --set repoURL=https://example.invalid/repo.git
-          helm lint deploy/argocd/root --set repoURL=https://example.invalid/repo.git
+          helm lint deploy/argocd/applications --set repoURL=https://example.invalid/repo.git
 
       - name: Set up the budget check and the tests
         run: pip install -q pyyaml==6.0.4 pytest==9.2.0

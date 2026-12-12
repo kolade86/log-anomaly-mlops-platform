@@ -5,7 +5,7 @@ provider "aws" {
   }
 }
 
-# Talks to the cluster only for the argocd module (install_argocd = true): with a token
+# Talks to the cluster only for the cluster module (install_argocd = true): with a token
 # from `aws eks get-token`, as the identity that applies (its access entry is admin).
 provider "helm" {
   kubernetes = {

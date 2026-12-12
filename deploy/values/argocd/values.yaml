@@ -1,6 +1,6 @@
-# Argo CD (chart argo-cd 10.20.9): the only thing the bootstrap installs (kind:
-# scripts/kind_up.sh; EKS: Terraform, terraform/modules/argocd). The same values on both.
-# Everything else comes from Git.
+# Argo CD (chart argo-cd, pinned in deploy/addons.yaml): installed by the bootstrap
+# (EKS: Terraform; kind: scripts/kind_up.sh), with the same values on both. It deploys
+# only what CI builds: the three Applications in deploy/argocd/applications.
 # Lean: no Dex, notifications or ApplicationSet controller; one replica each.
 
 global:
@@ -12,19 +12,6 @@ configs:
     server.insecure: true  # plain HTTP behind kubectl port-forward (no ingress, no domain)
   cm:
     timeout.reconciliation: 60s  # how often Git is polled (no webhook from GitHub)
-    # Sync waves wait for each child Application to be Healthy (Argo CD doesn't assess
-    # Applications by default): app-of-apps ordering.
-    resource.customizations.health.argoproj.io_Application: |
-      hs = {}
-      hs.status = "Progressing"
-      hs.message = ""
-      if obj.status ~= nil and obj.status.health ~= nil then
-        hs.status = obj.status.health.status
-        if obj.status.health.message ~= nil then
-          hs.message = obj.status.health.message
-        end
-      end
-      return hs
 
 dex:
   enabled: false

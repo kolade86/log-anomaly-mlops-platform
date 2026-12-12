@@ -1,7 +1,9 @@
-# kube-prometheus-stack (kind and EKS), trimmed lean: Prometheus, Alertmanager, Grafana, the
+# kube-prometheus-stack (kind and EKS; installed by the bootstrap, pinned in
+# deploy/addons.yaml), trimmed lean: Prometheus, Alertmanager, Grafana, the
 # operator, kube-state-metrics and node-exporter; no scrapes or default alerts for
 # control-plane parts the cluster doesn't expose (or EKS doesn't let us scrape).
-# Our own rules and dashboards come from the log-anomaly-monitoring chart (monitoring/).
+# Our own rules and dashboards come from the monitoring/ chart, in the log-anomaly
+# Application.
 # Images: the chart's default tags, pinned by digest (sha).
 
 crds:
@@ -70,7 +72,7 @@ grafana:
     tag: 13.4.0-distroless
     sha: c8375d4bd9cdcf5c1fb69c501ed108a775df732778a7e1926f8570ab2b64b88c
   admin:
-    existingSecret: grafana-admin  # created by scripts/kind_up.sh from .env
+    existingSecret: grafana-admin  # kind: scripts/kind_up.sh (.env); EKS: ESO (platform-base)
     userKey: admin-user
     passwordKey: admin-password
   persistence:

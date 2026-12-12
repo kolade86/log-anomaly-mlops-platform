@@ -1,6 +1,14 @@
-# EKS: the image (ECR), artifactsDestination (the mlflow bucket) and region come from the
-# root Application's facts. S3 through EKS Pod Identity: no endpoint, no keys. The
-# backend store URI (RDS, sslmode=require) is in the mlflow secret.
+# EKS. From Terraform (the Application's values): image.repository (ECR),
+# artifactsDestination (the mlflow bucket), region and the externalSecrets names. The image
+# tag is here, in Git (scripts/set_image_tag.sh). S3 through EKS Pod Identity: no
+# endpoint, no keys. The backend store URI (RDS, sslmode=require) is in the mlflow
+# Secret (ESO).
+image:
+  tag: "4165e88e2619"  # eks-image-tag
 s3EndpointUrl: ""
 nodeSelector:
   pool: platform
+externalSecrets:
+  enabled: true
+dbSetup:
+  enabled: true

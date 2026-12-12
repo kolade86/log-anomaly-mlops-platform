@@ -66,11 +66,14 @@ cat <<MSG
    and an environment named "build" (Settings > Environments), if it doesn't exist.
 
 4. Actions > images > Run workflow (on main): builds, scans and pushes the images to ECR
-   (~15-25 min). Its summary shows the image tag.
+   (~15-25 min). Its summary shows the image tag. If it isn't the one in
+   deploy/charts/log-anomaly/values-eks.yaml: scripts/set_image_tag.sh <tag> in a PR,
+   and merge it (Argo CD deploys the tag Git names).
 
-5. Second apply: in terraform.tfvars set install_argocd = true, repo_url and image_tag,
-   then: terraform -chdir=terraform/environments/dev apply   (~3-5 min; Argo CD then
-   syncs the platform in ~10-15 min)
+5. Second apply: in terraform.tfvars set install_argocd = true and repo_url, then:
+     terraform -chdir=terraform/environments/dev apply
+   (~10-15 min: Argo CD, ESO, platform-base, kube-prometheus-stack, Argo Rollouts and
+   the Applications; Argo CD then syncs log-anomaly, mlflow and airflow in ~5-10 min)
 
 6. scripts/eks_ports.sh (Argo CD and every UI), scripts/eks_up.sh data, then train and
    promote: docs/runbook-eks.md.
