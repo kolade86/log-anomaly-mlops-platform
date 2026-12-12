@@ -47,7 +47,9 @@ mock_provider "aws" {
 mock_provider "helm" {}
 
 variables {
-  install_argocd = false
+  install_argocd           = false
+  github                   = { owner = "o", owner_id = "11", repository = "r", repo_id = "22" }
+  eks_admin_principal_arns = ["arn:aws:iam::123456789012:user/example"]
 }
 
 run "defaults_are_within_the_sandbox" {
@@ -145,4 +147,22 @@ run "argocd_install_plans" {
     condition     = length(module.argocd) == 1
     error_message = "install_argocd: the argocd module is planned."
   }
+}
+
+run "refuses_no_admin" {
+  command = plan
+  variables { eks_admin_principal_arns = [] }
+  expect_failures = [var.eks_admin_principal_arns]
+}
+
+run "refuses_a_session_arn_as_admin" {
+  command = plan
+  variables { eks_admin_principal_arns = ["arn:aws:sts::123456789012:assumed-role/admin/me"] }
+  expect_failures = [var.eks_admin_principal_arns]
+}
+
+run "refuses_github_names_instead_of_ids" {
+  command = plan
+  variables { github = { owner = "o", owner_id = "o", repository = "r", repo_id = "r" } }
+  expect_failures = [var.github]
 }

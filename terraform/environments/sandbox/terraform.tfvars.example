@@ -1,11 +1,27 @@
-# Optional: the terraform workflows pass everything this root needs (repo_url,
-# target_revision, image_tag, app_role_mode, eks_admin_principal_arns) from the
-# repository's variables. A local terraform.tfvars (gitignored) is only for a local
-# `terraform plan`. Placeholders only in this file.
+# Copy to terraform.tfvars (gitignored) and fill in. You apply this root locally
+# (docs/runbook-eks.md); nothing here is computed by a workflow. Placeholders only in
+# this file.
 
-region                   = "us-east-1"
-app_role_mode            = "shared" # or per_app (scripts/eks_up.sh recommends one)
-eks_admin_principal_arns = ["arn:aws:iam::<account-id>:user/<you>"]
-repo_url                 = "https://github.com/<owner>/<repo>.git"
-target_revision          = "main"
-# image_tag              = "<git sha>"  # scripts/image_tag.sh
+region        = "us-east-1" # or us-west-2: the sandbox allows these two only
+app_role_mode = "shared"    # per_app needs 9 roles of the sandbox's 10 (docs/sandbox-tradeoffs.md)
+
+# You, as cluster admin: the identity you apply with, as a role or user ARN (for an
+# assumed role: arn:aws:iam::<account-id>:role/<role-name>, not the session's sts ARN).
+# scripts/eks_up.sh prints yours.
+eks_admin_principal_arns = ["arn:aws:iam::<account-id>:role/<your-role>"]
+
+# This repository: GitHub's OIDC trust is scoped to it, by numeric IDs.
+# The IDs: https://api.github.com/repos/<owner>/<repo> (owner.id and id).
+github = {
+  owner      = "<owner>"
+  owner_id   = "<owner-id>"
+  repository = "<repo>"
+  repo_id    = "<repo-id>"
+}
+
+# --- the second apply ------------------------------------------------------------------
+# First apply: install_argocd = false. Then run the images workflow on main, and set:
+install_argocd  = false # true for the second apply
+repo_url        = "https://github.com/<owner>/<repo>.git"
+target_revision = "main"
+image_tag       = "" # the images workflow's summary ("Image tag"), 12 hex digits

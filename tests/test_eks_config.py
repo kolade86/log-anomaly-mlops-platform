@@ -114,15 +114,32 @@ def test_terraform_avoids_what_the_sandbox_forbids():
 
 
 def test_iam_roles_fit_the_sandbox_limit():
-    # the AWS layer: cluster, node, eso plus app (for_each: platform, or 4 per_app roles);
-    # github-oidc: github-terraform and github-build. 6 (shared) or 9 (per_app) <= 10.
+    # cluster, node, eso plus app (for_each: platform, or 4 per_app roles), and the
+    # github-oidc module's github-terraform and github-build: 6 (shared) or 9 (per_app)
     iam = (TF / "modules/iam/main.tf").read_text()
     assert re.findall(r'^resource "aws_iam_role" "(\w+)"', iam, re.M) == [
         "cluster", "node", "eso", "app"
     ]  # fmt: skip
-    oidc = (TF / "github-oidc/main.tf").read_text()
+    oidc = (TF / "modules/github-oidc/main.tf").read_text()
     assert len(re.findall(r'^resource "aws_iam_role" ', oidc, re.M)) == 2
     assert "aws_iam_access_key" not in oidc and "aws_iam_user" not in oidc
+
+
+def test_one_terraform_root_applied_locally():
+    roots = sorted(p.parent.relative_to(TF).as_posix() for p in TF.rglob("versions.tf")
+                   if "backend" in p.read_text())  # fmt: skip
+    assert roots == ["environments/sandbox"]
+    assert not (TF / "github-oidc").joinpath("main.tf").exists()
+    main = (SANDBOX / "main.tf").read_text()
+    assert 'source = "../../modules/github-oidc"' in main
+    assert not (ROOT / ".github/workflows/terraform-apply.yml").exists()
+    variables = (SANDBOX / "variables.tf").read_text()
+    default = re.search(r'variable "install_argocd" \{.*?default\s*=\s*(\w+)', variables, re.S)
+    assert default.group(1) == "false"  # the first apply leaves Argo CD out
+    example = (SANDBOX / "terraform.tfvars.example").read_text()
+    for name in ("app_role_mode", "eks_admin_principal_arns", "github", "install_argocd",
+                 "repo_url", "image_tag"):  # fmt: skip
+        assert re.search(rf"^{name}\s*=", example, re.M), name
 
 
 def test_workflows_pin_actions_and_scope_permissions():
@@ -143,7 +160,6 @@ def test_workflows_pin_actions_and_scope_permissions():
 def test_aws_jobs_skip_without_a_sandbox_and_use_their_own_environment():
     expected = {
         "terraform-plan.yml": ("plan", "terraform-plan", "log-anomaly-github-terraform"),
-        "terraform-apply.yml": ("terraform", "terraform-apply", "log-anomaly-github-terraform"),
         "images.yml": ("push", "build", "log-anomaly-github-build"),
     }
     for file, (job_name, env, role) in expected.items():
@@ -152,11 +168,10 @@ def test_aws_jobs_skip_without_a_sandbox_and_use_their_own_environment():
         assert job["environment"] == env, file
         assert "vars.SANDBOX_ACTIVE == 'true'" in job["if"], file
         assert f":role/{role}" in yaml.safe_dump(job), file
-    apply = yaml.safe_load((ROOT / ".github/workflows/terraform-apply.yml").read_text())
-    assert set(apply[True]["workflow_dispatch"]["inputs"]) >= {"action", "confirm"}
-    assert "pull_request" not in apply[True] and "push" not in apply[True]
-    oidc = (TF / "github-oidc/main.tf").read_text()
-    for env in ("terraform-plan", "terraform-apply", "build"):
+    plan = (ROOT / ".github/workflows/terraform-plan.yml").read_text()
+    assert "-lock=false" in plan and "terraform apply" not in plan
+    oidc = (TF / "modules/github-oidc/main.tf").read_text()
+    for env in ("terraform-plan", "build"):
         assert f'"{env}"' in oidc, env
 
 
@@ -166,6 +181,8 @@ def test_nothing_account_specific_is_tracked():
                  *(ROOT / "scripts").rglob("*.sh")]:  # fmt: skip
         if ".terraform" in path.parts or path.name == ".terraform.lock.hcl":
             continue
+        if path.name in ("backend.hcl", "terraform.tfvars") or path.suffix == ".tfvars":
+            continue  # gitignored, local: they name the account on purpose
         text = path.read_text()
         if path.name.endswith(".tftest.hcl"):
             continue  # mocked IDs (123456789012), on purpose

@@ -66,7 +66,7 @@ def test_scripts_called_from_workflows_and_scripts_are_executable():
     assert {
         "scripts/image_tag.sh",
         "scripts/ci/tf_env.sh",
-        "scripts/ci/images_present.sh",
+        "terraform/bootstrap-backend.sh",
     } <= called
     for path in sorted(called):
         assert path in modes, f"{path} is called but not tracked"

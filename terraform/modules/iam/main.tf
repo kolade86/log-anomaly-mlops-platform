@@ -1,4 +1,4 @@
-# The roles of the AWS layer (the GitHub roles live in terraform/github-oidc):
+# The roles of the AWS layer (the GitHub roles live in modules/github-oidc):
 #   cluster, node, eso                      always
 #   platform                                app_role_mode = "shared"
 #   mlflow, pipeline, api, monitor          app_role_mode = "per_app"

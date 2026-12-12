@@ -15,6 +15,14 @@ cd "$(dirname "$0")/.."
 . scripts/lib/eks.sh
 find_kubectl
 
+# the kubeconfig context, if this machine doesn't have it yet (reads the cluster's
+# endpoint: aws eks describe-cluster)
+if ! grep -qx "$CONTEXT" <<<"$("$KUBECTL" config get-contexts -o name 2>/dev/null)"; then
+  region=$(tf_out region)
+  aws eks update-kubeconfig --name "$(tf_out cluster_name)" --region "$region" --alias "$CONTEXT" >/dev/null
+  echo "kubeconfig: added context $CONTEXT"
+fi
+
 if [ "${1:-}" = "--passwords" ]; then
   for s in "argocd argocd-initial-admin-secret password Argo-CD" \
            "airflow airflow-admin password Airflow" \

@@ -40,10 +40,10 @@ output "secret_names" {
 }
 
 output "iam_role_count" {
-  description = "IAM roles of this project: this root's, plus terraform/github-oidc's 2. The sandbox allows 10 in all, service-linked roles included if they count."
-  value       = module.iam.role_count + 2
+  description = "IAM roles of this project (the GitHub roles included). The sandbox allows 10 in all, service-linked roles included if they count."
+  value       = module.iam.role_count + module.github_oidc.role_count
   precondition {
-    condition     = module.iam.role_count + 2 <= 10
+    condition     = module.iam.role_count + module.github_oidc.role_count <= 10
     error_message = "More than 10 IAM roles: the sandbox's limit."
   }
 }
@@ -59,4 +59,31 @@ output "kubernetes_version" {
 
 output "repo_url" {
   value = var.repo_url
+}
+
+output "github_build_role_arn" {
+  description = "The images workflow assumes it (built from the AWS_ACCOUNT_ID repository variable)."
+  value       = module.github_oidc.build_role_arn
+}
+
+output "github_terraform_role_arn" {
+  description = "The terraform-plan workflow assumes it."
+  value       = module.github_oidc.terraform_role_arn
+}
+
+# The terraform-plan workflow plans the pull request's code with the inputs of the last
+# local apply, read from here: it computes none of its own.
+output "applied_inputs" {
+  description = "The variables of the last apply, for the terraform-plan workflow."
+  value = {
+    region                   = var.region
+    github                   = var.github
+    app_role_mode            = var.app_role_mode
+    eks_admin_principal_arns = var.eks_admin_principal_arns
+    eks_public_access_cidrs  = var.eks_public_access_cidrs
+    install_argocd           = var.install_argocd
+    repo_url                 = var.repo_url
+    target_revision          = var.target_revision
+    image_tag                = var.image_tag
+  }
 }
