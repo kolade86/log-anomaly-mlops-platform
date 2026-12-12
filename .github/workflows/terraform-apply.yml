@@ -89,7 +89,7 @@ jobs:
       - name: Backend and variables
         env:
           TARGET_REVISION: ${{ inputs.target_revision }}
-        run: scripts/ci/tf_env.sh "$TARGET_REVISION"
+        run: bash scripts/ci/tf_env.sh "$TARGET_REVISION"
 
       # ---- apply ----------------------------------------------------------------------
       # Is Argo CD already installed (in the state)? Then phase 1 must not plan it away.
@@ -118,7 +118,7 @@ jobs:
         env:
           ARGOCD_INSTALLED: ${{ steps.state.outputs.argocd }}
         run: |
-          if scripts/ci/images_present.sh "$IMAGE_TAG"; then
+          if bash scripts/ci/images_present.sh "$IMAGE_TAG"; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           elif [ "$ARGOCD_INSTALLED" = true ]; then
             # Argo CD runs already: applying would point it at images that don't exist

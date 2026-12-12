@@ -67,7 +67,7 @@ jobs:
           aws-region: ${{ vars.AWS_REGION }}
 
       - name: Backend and variables
-        run: scripts/ci/tf_env.sh main
+        run: bash scripts/ci/tf_env.sh main
 
       # Before the cluster exists the helm provider can't reach it: plan the AWS layer
       # only (what terraform-apply's first phase does).

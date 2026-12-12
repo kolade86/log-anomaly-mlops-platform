@@ -58,7 +58,7 @@ kubectl get nodes -L pool \
   -o custom-columns='NODE:.metadata.name,POOL:.metadata.labels.pool,MEMORY:.status.allocatable.memory,CPU:.status.allocatable.cpu'
 
 step "our images"
-scripts/kind_images.sh load
+bash scripts/kind_images.sh load
 
 step "namespaces and secrets (from .env)"
 apply_secret() {  # namespace name key=value...

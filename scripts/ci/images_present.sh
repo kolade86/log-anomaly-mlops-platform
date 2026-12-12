@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 tag=${1:?tag}
 missing=()
-for name in $(scripts/image_tag.sh --images); do
+for name in $(bash scripts/image_tag.sh --images); do
   if ! aws ecr describe-images --repository-name "log-anomaly/$name" \
       --image-ids "imageTag=$tag" >/dev/null 2>&1; then
     missing+=("log-anomaly/$name:$tag")

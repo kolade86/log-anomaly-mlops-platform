@@ -12,7 +12,7 @@ cd "$(dirname "$0")/../.."
 : "${GITHUB_ENV:?runs inside GitHub Actions}"
 target_revision=${1:?target revision}
 
-tag=$(scripts/image_tag.sh)
+tag=$(bash scripts/image_tag.sh)
 cluster_exists=false
 clusters=$(aws eks list-clusters --region "$AWS_REGION" --query clusters --output text)
 if grep -qx log-anomaly <<<"$(tr '\t' '\n' <<<"$clusters")"; then

@@ -84,7 +84,7 @@ n=$(aws ec2 describe-instances --filters Name=instance-state-name,Values=pending
 echo "none"
 
 step "4 backend"
-terraform/bootstrap-backend.sh "$REGION"
+bash terraform/bootstrap-backend.sh "$REGION"
 
 step "5 GitHub OIDC trust (terraform/github-oidc)"
 origin=$(git remote get-url origin)

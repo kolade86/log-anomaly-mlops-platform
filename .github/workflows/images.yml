@@ -63,7 +63,7 @@ jobs:
       - name: The tag
         id: tag
         run: |
-          tag=$(scripts/image_tag.sh)
+          tag=$(bash scripts/image_tag.sh)
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "Image tag: \`$tag\`" >> "$GITHUB_STEP_SUMMARY"
 
