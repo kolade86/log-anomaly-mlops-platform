@@ -8,6 +8,52 @@ prometheus:
     storageSpec:
       emptyDir:
         sizeLimit: 1Gi
+
+# From Terraform (terraform/modules/cluster): the SNS topic Alertmanager publishes to
+# (log-anomaly-alerts) and its region. Not in Git: the ARN names the account.
+alerting:
+  snsTopicArn: ""
+  region: ""
+
+# Alertmanager -> SNS -> email (Terraform's alert_email subscription), and still the
+# monitor's webhook. It signs with sigv4 as its pod's role: EKS Pod Identity gives the
+# service account kube-prometheus-stack-alertmanager the app role, which may sns:Publish
+# on that topic (no access keys, no role of its own).
+# tplConfig: Helm fills in the topic and region below; Alertmanager's own template
+# (the subject) is passed through Helm as a raw string.
 alertmanager:
+  tplConfig: true
+  config:
+    route:
+      routes:
+        - receiver: "null"
+          matchers: ['alertname =~ "Watchdog|InfoInhibitor"']
+        - receiver: sns  # every other alert: email...
+          continue: true
+        - receiver: monitor-webhook  # ...and the monitor, as on kind
+    receivers:
+      - name: "null"
+      - name: monitor-webhook
+        webhook_configs:
+          - url: http://monitor.log-anomaly.svc:8080/alerts
+            send_resolved: true
+      - name: sns
+        sns_configs:
+          - topic_arn: '{{ required "alerting.snsTopicArn (Terraform)" .Values.alerting.snsTopicArn }}'
+            sigv4:
+              region: '{{ required "alerting.region (Terraform)" .Values.alerting.region }}'
+            subject: '{{`{{ template "sns.subject" . }}`}}'
+            message: '{{`{{ template "sns.message" . }}`}}'
+            send_resolved: true
+  # the severity first in the subject (SNS: at most 100 characters)
+  templateFiles:
+    sns.tmpl: |-
+      {{ define "sns.subject" }}[{{ .CommonLabels.severity | toUpper }}] {{ .CommonLabels.alertname }} {{ .Status | toUpper }}{{ if gt (len .Alerts.Firing) 1 }} ({{ len .Alerts.Firing }}){{ end }}{{ end }}
+      {{ define "sns.message" }}{{ range .Alerts }}[{{ .Status | toUpper }}] {{ .Labels.alertname }} ({{ .Labels.severity }})
+      {{ with .Annotations.summary }}{{ . }}
+      {{ end }}{{ with .Annotations.description }}{{ . }}
+      {{ end }}Labels:{{ range .Labels.SortedPairs }} {{ .Name }}={{ .Value }}{{ end }}
+      Started: {{ .StartsAt }}
+      {{ end }}{{ end }}
   alertmanagerSpec:
     retention: 6h

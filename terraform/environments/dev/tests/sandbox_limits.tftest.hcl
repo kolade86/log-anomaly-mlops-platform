@@ -42,6 +42,9 @@ mock_provider "aws" {
   mock_resource "aws_s3_bucket" {
     defaults = { arn = "arn:aws:s3:::x" }
   }
+  mock_resource "aws_sns_topic" {
+    defaults = { arn = "arn:aws:sns:us-east-1:123456789012:log-anomaly-alerts" }
+  }
 }
 
 mock_provider "helm" {}
@@ -56,6 +59,7 @@ variables {
   region                   = "us-east-1"
   repo_url                 = ""
   target_revision          = "main"
+  alert_email              = ""
 }
 
 run "defaults_are_within_the_sandbox" {
@@ -188,4 +192,54 @@ run "refuses_github_names_instead_of_ids" {
   command = plan
   variables { github = { owner = "o", owner_id = "o", repository = "r", repo_id = "r" } }
   expect_failures = [var.github]
+}
+
+# --- alerts: Alertmanager -> SNS -> email, with no role of its own ---------------------
+
+run "no_alert_email_no_subscription" {
+  command = plan
+  assert {
+    condition     = !output.alerts_email_subscribed
+    error_message = "alert_email empty: the topic only, no subscription."
+  }
+  assert {
+    condition     = module.alerts.topic_name == "log-anomaly-alerts"
+    error_message = "The topic is log-anomaly-alerts."
+  }
+}
+
+run "alert_email_subscribes_without_a_new_role" {
+  command = plan
+  variables { alert_email = "someone@example.invalid" }
+  assert {
+    condition     = output.alerts_email_subscribed
+    error_message = "alert_email set: one email subscription."
+  }
+  assert {
+    condition     = output.iam_role_count == 6
+    error_message = "Alerts add no IAM role: still 6 (shared)."
+  }
+  assert {
+    condition     = aws_iam_role_policy.alerts_publish.role == "log-anomaly-platform"
+    error_message = "The shared app role may publish to the topic (sns:Publish only: infra_tests/terraform)."
+  }
+  assert {
+    condition     = contains(module.eks.pod_identity_service_accounts, "monitoring/kube-prometheus-stack-alertmanager")
+    error_message = "Alertmanager's service account gets the app role through Pod Identity."
+  }
+}
+
+run "per_app_alerts_use_the_monitor_role" {
+  command = plan
+  variables { app_role_mode = "per_app" }
+  assert {
+    condition     = output.iam_role_count == 9 && aws_iam_role_policy.alerts_publish.role == "log-anomaly-monitor"
+    error_message = "per_app: still 9 roles; Alertmanager publishes with the monitor's role."
+  }
+}
+
+run "refuses_a_malformed_alert_email" {
+  command = plan
+  variables { alert_email = "not-an-address" }
+  expect_failures = [var.alert_email]
 }

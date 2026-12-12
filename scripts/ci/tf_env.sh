@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The terraform-plan workflow's set-up: initialise terraform/environments/dev against
+# The terraform-plan and terraform-apply workflows' set-up: initialise terraform/environments/dev against
 # this account's state bucket, then export the inputs of the last local apply (the
 # applied_inputs output) as TF_VAR_ values, so the plan shows what this pull request's
 # code would change with your terraform.tfvars. Nothing is computed here: before the first
@@ -25,11 +25,16 @@ if ! inputs=$(terraform -chdir="$dir" output -json applied_inputs 2>/dev/null) |
   exit 0
 fi
 # one TF_VAR_<name>=<value> line per input: strings raw, the rest as JSON (Terraform
-# parses both)
-python3 - "$inputs" >> "$GITHUB_ENV" <<'PY'
+# parses both). Personal values (alert_email) are masked in the logs first.
+python3 - "$inputs" "$GITHUB_ENV" <<'PY'
 import json, sys
-for k, v in json.loads(sys.argv[1]).items():
-    print(f"TF_VAR_{k}={v if isinstance(v, str) else json.dumps(v)}")
+MASKED = {"alert_email"}
+inputs, env_file = json.loads(sys.argv[1]), sys.argv[2]
+with open(env_file, "a", encoding="utf-8") as env:
+    for k, v in inputs.items():
+        if k in MASKED and v:
+            print(f"::add-mask::{v}")
+        env.write(f"TF_VAR_{k}={v if isinstance(v, str) else json.dumps(v)}\n")
 PY
 echo "APPLIED=true" >> "$GITHUB_ENV"
 echo "planning with the inputs of the last apply"

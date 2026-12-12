@@ -25,6 +25,11 @@ output "app_role_arns" {
   depends_on  = [aws_iam_role_policy.app]
 }
 
+output "app_role_names" {
+  description = "App role name by app (as app_role_arns)."
+  value       = { for k, r in aws_iam_role.app : k => r.name }
+}
+
 output "role_count" {
   description = "Roles this module creates."
   value       = 3 + length(aws_iam_role.app)

@@ -24,7 +24,9 @@ ARG PYTHON_IMAGE=python:3.12.16-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab265
 FROM ${PYTHON_IMAGE} AS pipeline
 ARG AIRFLOW_VERSION
 ARG PYTHON_VERSION
-# git: every task clones the commit it runs (DVC needs it too)
+# git: every task clones the commit it runs (DVC needs it too). Not pinned: Debian
+# drops superseded versions from its mirror, so a pin would break the next build.
+# hadolint ignore=DL3008
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git \
  && rm -rf /var/lib/apt/lists/* \

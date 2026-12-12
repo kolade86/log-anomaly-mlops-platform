@@ -10,7 +10,8 @@
 #                                  image inputs are the pinned commit's)
 #
 # The tag is a commit, so an image is always reproducible from Git; ECR and digests come
-# in stage 11. Third-party images are pulled by the nodes themselves (pinned by digest).
+# with the images workflow (EKS). Third-party images are pulled by the nodes themselves
+# (pinned by digest).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

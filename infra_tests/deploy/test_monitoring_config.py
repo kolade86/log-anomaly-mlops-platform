@@ -105,3 +105,63 @@ def test_compose_publishes_only_on_loopback_and_pins_images():
     for name in ("prometheus", "alertmanager", "grafana"):
         assert "@sha256:" in compose["services"][name]["image"]
     assert compose["services"]["api-v7"]["profiles"] == ["compare"]
+
+
+# --- kube-prometheus-stack (the cluster's Alertmanager, node and pod metrics) ----------
+
+KPS = ROOT / "deploy/values/kube-prometheus-stack"
+
+
+def kps(name: str) -> dict:
+    return yaml.safe_load((KPS / name).read_text())
+
+
+def test_kind_sends_every_alert_to_the_monitor_webhook():
+    am = kps("values.yaml")["alertmanager"]["config"]
+    assert am["route"]["receiver"] == "monitor-webhook"
+    assert "severity" in am["route"]["group_by"]  # one severity per notification
+    (silenced,) = am["route"]["routes"]
+    assert silenced == {"receiver": "null", "matchers": ['alertname =~ "Watchdog|InfoInhibitor"']}
+    (hook,) = [r for r in am["receivers"] if r["name"] == "monitor-webhook"][0]["webhook_configs"]
+    assert hook["url"] == "http://monitor.log-anomaly.svc:8080/alerts" and hook["send_resolved"]
+
+
+def test_eks_sends_every_alert_to_sns_and_to_the_monitor_webhook():
+    values = kps("eks.yaml")
+    am = values["alertmanager"]
+    assert am["tplConfig"] is True  # Helm fills in Terraform's topic and region
+    routes = am["config"]["route"]["routes"]
+    assert routes[0]["receiver"] == "null"
+    # every other alert: SNS (continue), then the webhook, with no matchers in between
+    assert routes[1] == {"receiver": "sns", "continue": True}
+    assert routes[2] == {"receiver": "monitor-webhook"}
+    receivers = {r["name"]: r for r in am["config"]["receivers"]}
+    assert set(receivers) == {"null", "monitor-webhook", "sns"}
+    (sns,) = receivers["sns"]["sns_configs"]
+    assert ".Values.alerting.snsTopicArn" in sns["topic_arn"] and "required" in sns["topic_arn"]
+    assert set(sns["sigv4"]) == {"region"}  # the pod's role (Pod Identity): no keys
+    assert ".Values.alerting.region" in sns["sigv4"]["region"]
+    assert sns["subject"] == '{{`{{ template "sns.subject" . }}`}}' and sns["send_resolved"]
+    # the severity leads the subject
+    subject = am["templateFiles"]["sns.tmpl"].split("\n")[0]
+    assert subject.startswith('{{ define "sns.subject" }}[{{ .CommonLabels.severity | toUpper }}]')
+    # the ARN comes from Terraform, never Git
+    assert values["alerting"] == {"snsTopicArn": "", "region": ""}
+
+
+def test_node_exporter_on_every_node_and_kube_state_metrics_with_their_alerts():
+    values = kps("values.yaml")
+    assert values["nodeExporter"]["enabled"] and values["kubeStateMetrics"]["enabled"]
+    tolerations = values["prometheus-node-exporter"]["tolerations"]
+    assert {"operator": "Exists", "effect": "NoSchedule"} in tolerations  # the training node
+    for component in ("prometheus-node-exporter", "kube-state-metrics"):
+        res = values[component]["resources"]
+        assert set(res["requests"]) == set(res["limits"]) == {"cpu", "memory"}, component
+    rules = values["defaultRules"]["rules"]
+    for group in ("node", "nodeExporterAlerting", "nodeExporterRecording", "kubeStateMetrics",
+                  "kubernetesApps", "kubernetesResources", "kubernetesSystem"):  # fmt: skip
+        assert rules[group] is True, group
+    for env in ("kind.yaml", "eks.yaml"):  # nothing turns them off per environment
+        text = (KPS / env).read_text()
+        assert "nodeExporter" not in text and "kubeStateMetrics" not in text
+        assert "defaultRules" not in text

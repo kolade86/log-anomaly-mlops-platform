@@ -19,8 +19,9 @@ RUN /opt/venv/bin/pip install --no-deps /src
 
 FROM build AS test
 COPY tests/monitoring /tests/monitoring
+WORKDIR /tests
 RUN /opt/venv/bin/pip install pytest==9.2.0 httpx2==2.18.1 \
- && cd /tests && /opt/venv/bin/python -m pytest -q -p no:cacheprovider \
+ && /opt/venv/bin/python -m pytest -q -p no:cacheprovider \
       --confcutdir=/tests/monitoring /tests/monitoring
 
 FROM build AS slim

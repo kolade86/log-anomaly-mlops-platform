@@ -165,6 +165,19 @@ variable "rds_storage_gb" {
   }
 }
 
+# --- alerts ---------------------------------------------------------------------------
+
+variable "alert_email" {
+  description = "Where Alertmanager's alerts are mailed (SNS email subscription; AWS sends a confirmation link first). Empty: no subscription. Personal: set it only in your gitignored terraform.tfvars."
+  type        = string
+  default     = ""
+  sensitive   = true
+  validation {
+    condition     = var.alert_email == "" || can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", var.alert_email))
+    error_message = "alert_email: an email address, or empty for no subscription."
+  }
+}
+
 # --- the cluster layer (install_argocd = true) ---------------------------------------
 
 variable "install_argocd" {

@@ -128,7 +128,9 @@ def test_one_terraform_root_applied_locally():
     assert not (TF / "github-oidc").joinpath("main.tf").exists()
     main = (DEV / "main.tf").read_text()
     assert 'source = "../../modules/github-oidc"' in main
-    assert not (ROOT / ".github/workflows/terraform-apply.yml").exists()
+    # applied locally: the terraform-apply workflow only runs by hand, with the same inputs
+    apply = yaml.safe_load((ROOT / ".github/workflows/terraform-apply.yml").read_text())
+    assert list(apply.get("on", apply.get(True))) == ["workflow_dispatch"]
     variables = (DEV / "variables.tf").read_text()
     default = re.search(r'variable "install_argocd" \{.*?default\s*=\s*(\w+)', variables, re.S)
     assert default.group(1) == "false"  # the first apply leaves Argo CD out
@@ -156,3 +158,34 @@ def test_no_terraform_input_names_the_account():
 def test_nothing_account_specific_in_terraform():
     assert_no_account_ids([*TF.rglob("*.tf"), *TF.rglob("*.example"), *TF.rglob("*.hcl"),
                            *TF.rglob("*.sh")])  # fmt: skip
+
+
+def test_alerts_go_to_sns_with_no_new_role_and_no_address_in_git():
+    main = (DEV / "main.tf").read_text()
+    # the topic, and Alertmanager's service account on the app role (Pod Identity)
+    assert 'source = "../../modules/alerts"' in main and 'name   = "${local.name}-alerts"' in main
+    alertmanager = "monitoring/kube-prometheus-stack-alertmanager"
+    assert f'"{alertmanager}" = module.iam.app_role_arns[local.alerts_role]' in main
+    assert 'alerts_role = var.app_role_mode == "shared" ? "platform" : "monitor"' in main
+    # that role may publish to that topic, and only that
+    policy = main[main.index('resource "aws_iam_role_policy" "alerts_publish"') :]
+    policy = policy[: policy.index("\n}\n")]
+    assert re.findall(r'Action\s*=\s*"([^"]+)"', policy) == ["sns:Publish"]
+    assert "Resource = module.alerts.topic_arn" in policy
+    # no subscription without an address; the address is sensitive and never in Git
+    alerts = (TF / "modules/alerts/main.tf").read_text()
+    assert 'protocol  = "email"' in alerts and 'nonsensitive(var.email != "") ? 1 : 0' in alerts
+    variables = (DEV / "variables.tf").read_text()
+    email = re.search(r'variable "alert_email" \{.*?\n\}', variables, re.S).group(0)
+    assert 'default     = ""' in email and "sensitive   = true" in email
+    example = (DEV / "terraform.tfvars.example").read_text()
+    assert re.findall(r"^alert_email\s*=.*$", example, re.M) == ['alert_email = ""']
+    for path in [*TF.rglob("*.tf"), *TF.rglob("*.example"), *(ROOT / "deploy").rglob("*.yaml")]:
+        if ".terraform" in path.parts:
+            continue
+        found = re.findall(r"[\w.+-]+@[\w-]+\.[\w.]+", path.read_text())
+        assert all(f.endswith(("example.invalid", "users.noreply.github.com")) for f in found), path
+    # the topic and region reach kube-prometheus-stack's values; no new IAM role anywhere
+    cluster = (TF / "modules/cluster/main.tf").read_text()
+    assert "yamlencode({ alerting = var.alerting })" in cluster
+    assert "aws_iam_role" not in alerts and 'aws_iam_role"' not in cluster

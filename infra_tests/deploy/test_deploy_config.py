@@ -1,5 +1,5 @@
 """The charts and values for kind and EKS agree with each other (no cluster, no helm).
-Run by the deploy-checks workflow."""
+Run by the tests workflow (deploy job)."""
 
 import re
 from pathlib import Path

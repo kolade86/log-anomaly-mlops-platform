@@ -4,8 +4,8 @@ The rule: Argo CD deploys what CI builds (log-anomaly, mlflow, airflow); the boo
 (Terraform on EKS, scripts/kind_up.sh on kind) installs everything else, the namespaces
 and these Applications included. Renders deploy/argocd/applications for kind and EKS, and
 every Application's sources as Argo CD would (scripts/check_budget.py; network for the
-pinned Airflow chart). Needs helm: the deploy-checks workflow installs it; skipped
-locally without it. Run by the deploy-checks workflow."""
+pinned Airflow chart). Needs helm: the tests workflow installs it; skipped
+locally without it. Run by the tests workflow (deploy job)."""
 
 import functools
 import importlib.util

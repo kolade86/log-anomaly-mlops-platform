@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs shellcheck over every tracked shell script, the same way locally and in CI (the
-# repo-checks workflow): the same pinned image, severity and file list, on a copy
+# tests workflow): the same pinned image, severity and file list, on a copy
 # of the tracked files only, as on a fresh runner.
 #
 #   scripts/ci/shellcheck.sh

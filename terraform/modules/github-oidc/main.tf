@@ -86,6 +86,12 @@ resource "aws_iam_role_policy" "terraform" {
         ]
       },
       {
+        Sid      = "OurTopics" # the alerts topic and its subscriptions
+        Effect   = "Allow"
+        Action   = "sns:*"
+        Resource = "arn:${local.partition}:sns:${var.region}:${local.account}:${var.name}-*"
+      },
+      {
         Sid      = "ListSecrets"
         Effect   = "Allow"
         Action   = ["secretsmanager:ListSecrets"]

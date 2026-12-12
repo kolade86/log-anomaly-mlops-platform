@@ -1,0 +1,203 @@
+name: tests
+
+# Every offline check of the repository, on pushes to any branch but main and on pull
+# requests. Each job runs only when its own files changed (scripts/ci/changed.py):
+#   app     pytest tests/ and pre-commit
+#   deploy  helm lint and render, the resource budget (kind and eks), promtool (config,
+#           rules, rule tests), amtool (compose's and the rendered kind and eks
+#           Alertmanager configs), infra_tests/deploy (values, dashboards, alerts)
+#   repo    infra_tests/repo (script modes, the workflows' rules), shellcheck, actionlint
+# No AWS, no secrets. Terraform has terraform-checks; the images have images.
+on:
+  push:
+    branches-ignore: [main]
+  pull_request:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: tests-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: what changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      app: ${{ steps.changed.outputs.app }}
+      deploy: ${{ steps.changed.outputs.deploy }}
+      repo: ${{ steps.changed.outputs.repo }}
+    steps:
+      - name: "Checkout (full history: compared with main)"
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Groups
+        id: changed
+        run: python3 scripts/ci/changed.py
+
+  app:
+    name: pytest and pre-commit
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            requirements-dev.txt
+            requirements-fit.txt
+
+      - name: Install dependencies
+        run: |
+          pip install -e ".[train,serve]" -r requirements-dev.txt
+          pip install --no-deps -r requirements-fit.txt  # drain3 pins clash with MLflow
+
+      - name: pre-commit
+        run: pre-commit run --all-files --show-diff-on-failure
+
+      - name: pytest (tests/)
+        run: pytest -q tests
+
+  deploy:
+    name: charts, budget, promtool, amtool
+    needs: changes
+    if: needs.changes.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      PROMETHEUS_IMAGE: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+      ALERTMANAGER_IMAGE: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4  # v4
+        with:
+          version: v4.0.4
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6
+        with:
+          python-version: '3.12'
+
+      - name: helm lint (our charts, with their kind and eks values)
+        run: |
+          set -e
+          helm lint deploy/charts/platform-base -f deploy/charts/platform-base/values-kind.yaml
+          helm lint deploy/charts/mlflow -f deploy/charts/mlflow/values-kind.yaml
+          helm lint deploy/charts/log-anomaly -f deploy/charts/log-anomaly/values-kind.yaml
+          # eks: with example values for what Terraform passes (never the image tag: Git)
+          helm lint deploy/charts/platform-base -f deploy/charts/platform-base/values-eks.yaml \
+            --set external.postgres.externalName=db.example.invalid \
+            --set externalSecrets.store=aws-secrets-manager --set externalSecrets.region=us-east-1 \
+            --set externalSecrets.prefix=log-anomaly/
+          helm lint deploy/charts/mlflow -f deploy/charts/mlflow/values-eks.yaml \
+            --set image.repository=registry.example.invalid/log-anomaly/mlflow \
+            --set externalSecrets.store=aws-secrets-manager --set externalSecrets.prefix=log-anomaly/ \
+            --set externalSecrets.rdsMasterSecret=rds-example
+          helm lint deploy/charts/log-anomaly -f deploy/charts/log-anomaly/values-eks.yaml \
+            --set imageRegistry=registry.example.invalid/ --set-string api.modelVersion=1
+          helm lint deploy/charts/airflow-secrets --set store=aws-secrets-manager --set prefix=log-anomaly/
+          helm lint monitoring
+          helm lint deploy/argocd/applications --set repoURL=https://example.invalid/repo.git
+
+      - name: Set up the budget check and the tests
+        run: pip install -q pyyaml==6.0.4 pytest==9.2.0
+
+      - name: pytest infra_tests/deploy (values, dashboards, alert rules and routes)
+        run: pytest -q infra_tests/deploy
+
+      # renders every chart (third-party ones pinned in deploy/addons.yaml); fails if a
+      # container has no requests or limits, a pod or a pool doesn't fit, or node-exporter
+      # and kube-state-metrics are missing
+      - name: Resource budget (kind)
+        run: python scripts/check_budget.py --rendered --env kind
+
+      - name: Resource budget (eks)
+        run: python scripts/check_budget.py --rendered --env eks
+
+      - name: promtool check config and check rules
+        run: |
+          set -e
+          docker run --rm --entrypoint promtool -v "$PWD/monitoring/prometheus:/p:ro" \
+            "$PROMETHEUS_IMAGE" check config /p/prometheus.yml
+          docker run --rm --entrypoint promtool -v "$PWD/monitoring/prometheus:/p:ro" \
+            "$PROMETHEUS_IMAGE" check rules /p/rules/thresholds.yml /p/rules/recording.yml \
+            /p/rules/alerts.yml
+
+      - name: promtool test rules (alert unit tests)
+        run: |
+          docker run --rm --entrypoint promtool -v "$PWD/monitoring/prometheus:/p:ro" \
+            -w /p/tests "$PROMETHEUS_IMAGE" test rules alerts_test.yml
+
+      # compose's config, and kube-prometheus-stack's as installed on kind and on EKS
+      # (the SNS receiver, with example values for Terraform's topic and region)
+      - name: amtool check-config
+        run: |
+          set -e
+          docker run --rm --entrypoint amtool -v "$PWD/monitoring/alertmanager:/a:ro" \
+            "$ALERTMANAGER_IMAGE" check-config /a/alertmanager.yml
+          for env in kind eks; do
+            python scripts/ci/alertmanager_config.py "$env" "$RUNNER_TEMP/am-$env"
+            docker run --rm --entrypoint amtool -v "$RUNNER_TEMP/am-$env:/a:ro" -w /a \
+              "$ALERTMANAGER_IMAGE" check-config /a/alertmanager.yaml
+          done
+
+  repo:
+    name: script modes, workflows, shellcheck, actionlint
+    needs: changes
+    if: needs.changes.outputs.repo == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6
+        with:
+          python-version: '3.12'
+
+      - name: pytest infra_tests/repo
+        run: |
+          pip install -q pytest==9.2.0 pyyaml==6.0.4
+          pytest -q infra_tests/repo
+
+      # the same script, image, severity and files as a local run
+      - name: shellcheck (every tracked *.sh, pinned image)
+        run: bash scripts/ci/shellcheck.sh
+
+      - name: actionlint (pinned image)
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo \
+            rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 \
+            -no-color
