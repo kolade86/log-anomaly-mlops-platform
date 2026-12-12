@@ -62,7 +62,7 @@ cat <<MSG
 3. GitHub (Settings > Secrets and variables > Actions > Variables):
      AWS_ACCOUNT_ID = the output of: aws sts get-caller-identity --query Account --output text
      AWS_REGION     = $REGION
-     SANDBOX_ACTIVE = true
+   (AWS_ACCOUNT_ID being set is what turns the AWS jobs on.)
    and an environment named "build" (Settings > Environments), if it doesn't exist.
 
 4. Actions > images > Run workflow (on main): builds, scans and pushes the images to ECR

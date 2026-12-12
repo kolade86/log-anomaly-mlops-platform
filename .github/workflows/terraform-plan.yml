@@ -5,8 +5,8 @@ name: terraform-plan
 # plans with the inputs of your last apply (the applied_inputs output in the state), never
 # applies, and doesn't lock the state (a local apply may be running). AWS access through
 # GitHub OIDC (no stored keys): only the "terraform-plan" environment may assume
-# github-terraform. Skips cleanly when no sandbox is up (repository variable
-# SANDBOX_ACTIVE) and before the first apply.
+# github-terraform. Skips cleanly when no sandbox is up (the repository variable
+# AWS_ACCOUNT_ID is empty) and before the first apply.
 on:
   pull_request:
     branches: [main]
@@ -25,17 +25,17 @@ concurrency:
 jobs:
   no-sandbox:
     name: no sandbox (skipped)
-    if: vars.SANDBOX_ACTIVE != 'true'
+    if: vars.AWS_ACCOUNT_ID == ''
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions: {}
     steps:
       - name: Say why
-        run: echo "No sandbox is active (repository variable SANDBOX_ACTIVE isn't \"true\"), so there is nothing to plan against." >> "$GITHUB_STEP_SUMMARY"
+        run: echo "No sandbox is up (the repository variable AWS_ACCOUNT_ID is empty), so there is nothing to plan against." >> "$GITHUB_STEP_SUMMARY"
 
   plan:
     name: plan (dev)
-    if: vars.SANDBOX_ACTIVE == 'true'
+    if: vars.AWS_ACCOUNT_ID != ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: terraform-plan

@@ -38,7 +38,7 @@ Where the sandbox forces a departure from production practice, it is written dow
 | 1 | `scripts/eks_up.sh` | you, locally | Checks the identity and region; creates the state bucket `log-anomaly-<account-id>-tfstate` and runs `terraform init` (`terraform/bootstrap-backend.sh`); prints the next steps (no account ID or ARN on screen) | ~1 min |
 | 2 | `terraform.tfvars` | you, locally | Copy `terraform/environments/dev/terraform.tfvars.example` and fill it in: `region`, `app_role_mode = "shared"`, `github` (owner, repo and their numeric IDs from `https://api.github.com/repos/<owner>/<repo>`), `install_argocd = false`. **No account ID anywhere:** the account comes from your credentials at apply time, and whoever runs the apply becomes the cluster admin (an assumed-role session counts as its role). `eks_admin_principal_arns` only to name other admins (yourself included) | ~5 min |
 | 3 | **First apply:** `terraform -chdir=terraform/environments/dev apply` | you, locally | The whole AWS layer: network, EKS with add-ons and 5 nodes (maxPods 30), RDS, S3, ECR, IAM, the Secrets Manager secrets (values generated, never in state), and GitHub's OIDC provider with `github-terraform` and `github-build`. No Argo CD yet | 20–25 min (EKS ~10, nodes ~4, RDS in parallel) |
-| 4 | GitHub variables and the `build` environment | you, on GitHub | Repository variables (Settings > Secrets and variables > Actions > Variables): `AWS_ACCOUNT_ID` (`aws sts get-caller-identity --query Account --output text`: the only place the account ID is written down), `AWS_REGION`, `SANDBOX_ACTIVE=true`. An environment named `build` (Settings > Environments; once per repo). Optional: an environment named `terraform-plan`, for the plan on pull requests | ~5 min |
+| 4 | GitHub variables and the `build` environment | you, on GitHub | Repository variables (Settings > Secrets and variables > Actions > Variables): `AWS_ACCOUNT_ID` (`aws sts get-caller-identity --query Account --output text`: the only place the account ID is written down), `AWS_REGION`. A set `AWS_ACCOUNT_ID` is what turns the workflows' AWS jobs on. An environment named `build` (Settings > Environments; once per repo). Optional: an environment named `terraform-plan`, for the plan on pull requests | ~5 min |
 | 5 | **images**, Run workflow on main | workflow | Builds the 5 images, runs their checks, scans them with Trivy, pushes them to ECR as `github-build`. Its summary shows the **image tag** | 15–25 min |
 | 6 | **Second apply:** in `terraform.tfvars` set `install_argocd = true`, `repo_url` and `image_tag` (from step 5); then `terraform -chdir=terraform/environments/dev apply` | you, locally | Argo CD and the root Application, with the account's facts | 3–5 min |
 | 7 | Sync | Argo CD | In waves: ESO, then platform-base (namespaces, the ClusterSecretStore, the ExternalSecrets, the `db-setup` Job), metrics-server/Argo Rollouts/monitoring, MLflow, then Airflow and our apps | 10–15 min (image pulls from ECR) |
@@ -92,7 +92,7 @@ that.
 | 3 | node group `CREATE_FAILED` | `aws eks describe-nodegroup --cluster-name log-anomaly --nodegroup-name platform` (health issues); often the CNI add-on: `aws eks describe-addon --cluster-name log-anomaly --addon-name vpc-cni`. |
 | 3 | an add-on stuck `DEGRADED` | coredns and metrics-server need Ready nodes; apply again. |
 | 3, 6 | AccessDenied, or the lab is suspended | Stop. Don't retry to see what's allowed; compare what was refused with the sandbox's list. |
-| 5 | the push job is skipped | `SANDBOX_ACTIVE` isn't `true`. |
+| 5 | the jobs are skipped | The repository variable `AWS_ACCOUNT_ID` isn't set. |
 | 5 | `Could not assume role with OIDC` | The variables (`AWS_ACCOUNT_ID`, `AWS_REGION`), the run isn't in the `build` environment, or `github` in `terraform.tfvars` names another repository. |
 | 5 | Trivy fails (api or monitor) | A fixable CRITICAL: update the base image or the package in a PR. A tag already in ECR is skipped (tags are immutable). |
 | 6 | Helm timeout installing Argo CD | `kubectl -n argocd get pods`; apply again. |
@@ -107,7 +107,7 @@ that.
 | # | Step | Who | What happens | Expected time |
 |---|---|---|---|---|
 | 1 | `scripts/eks_down.sh` | you, locally | Deletes the root Application and waits until Argo CD has removed its apps; `terraform destroy` of the whole root (buckets and repositories are emptied: `force_destroy`; secrets deleted without a recovery window; GitHub's OIDC trust included); lists anything still tagged `project=log-anomaly` (the tag index lags a few minutes) and counts the instances (expect 0) | 15–25 min |
-| 2 | `SANDBOX_ACTIVE=false` | you, on GitHub | The AWS jobs skip from now on | — |
+| 2 | Delete the `AWS_ACCOUNT_ID` repository variable | you, on GitHub | The AWS jobs skip from now on | — |
 
 If `terraform destroy` fails, run `scripts/eks_down.sh` again: it picks up where it stopped. A
 `DependencyViolation` on the VPC or a subnet usually means a leftover network interface:
@@ -136,10 +136,10 @@ infrastructure's in `infra_tests/<workflow's area>/`.
 |---|---|---|---|
 | `unit-tests` | pull requests changing `src/`, `tests/`, `dags/`, `docker/`, `scripts/*.py`, `pyproject.toml`, `requirements*.txt`, `params.yaml`, `dvc.yaml`, `dvc.lock`, `.pre-commit-config.yaml` or the workflow | pre-commit (every file), `pytest tests` | none |
 | `terraform-checks` | pull requests changing `terraform/`, `infra_tests/terraform/` or the workflow | `terraform fmt`, `validate`, `terraform test` (mocked providers), tflint, `pytest infra_tests/terraform` | none |
-| `terraform-plan` | pull requests changing `terraform/`, `scripts/ci/tf_env.sh` or the workflow; manual | `terraform plan` with the inputs of your last apply (read from the state), never an apply, no state lock; skipped without `SANDBOX_ACTIVE` or before the first apply | `github-terraform`, environment `terraform-plan` |
+| `terraform-plan` | pull requests changing `terraform/`, `scripts/ci/tf_env.sh` or the workflow; manual | `terraform plan` with the inputs of your last apply (read from the state), never an apply, no state lock; skipped while `AWS_ACCOUNT_ID` is empty, or before the first apply | `github-terraform`, environment `terraform-plan` |
 | `deploy-checks` | pull requests changing `deploy/`, `monitoring/`, `infra_tests/deploy/`, `compose.yaml`, `docker/airflow/Dockerfile`, `scripts/check_budget.py`, `terraform/environments/dev/variables.tf` or the workflow | helm lint (kind and eks), the resource budget (kind and eks), promtool, amtool, `pytest infra_tests/deploy` | none |
 | `repo-checks` | pull requests changing `scripts/`, `terraform/*.sh`, `.github/workflows/` or `infra_tests/repo/` | `pytest infra_tests/repo` (script modes and shebangs, pinned actions, permissions), shellcheck, actionlint | none |
-| `images` | pull requests changing an image input; pushes to main changing one; manual | pull request: build the 5 images, their checks, Trivy, the slim serving install; nothing pushed. Push to main or manual: **only while `SANDBOX_ACTIVE` is `true`** (otherwise every job is skipped): the same, then push to ECR | push job only: `github-build`, environment `build` |
+| `images` | pull requests changing an image input; pushes to main changing one; manual | pull request: build the 5 images, their checks, Trivy, the slim serving install; nothing pushed. Push to main or manual: **only while `AWS_ACCOUNT_ID` is set** (otherwise every job is skipped): the same, then push to ECR | push job only: `github-build`, environment `build` |
 
 An image input is any file outside `docs/`, `deploy/`, `monitoring/`, `scripts/`,
 `.github/`, `terraform/` and `infra_tests/` (plus the image scripts and the workflow
@@ -148,7 +148,8 @@ itself): the same rule as the image tag (`scripts/image_tag.sh`).
 Every action is pinned by commit SHA, top-level permissions are empty, and each job asks
 only for what it uses (`contents: read`; `id-token: write` only for the AWS jobs, behind
 their environments). `AWS_ACCOUNT_ID` and `AWS_REGION` come from repository variables,
-set each session, never from Git.
+set each session and never from Git. `AWS_ACCOUNT_ID` is also the on/off switch: while
+it's empty, every AWS job is skipped; delete it at tear-down.
 
 To run every test locally: `pytest tests infra_tests`.
 

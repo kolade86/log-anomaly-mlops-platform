@@ -56,7 +56,7 @@ what production would do. Terraform's `validation` blocks enforce the limits, an
 
 | Topic | What we do | Why | Production |
 |---|---|---|---|
-| When AWS exists | Workflows that touch AWS skip unless `SANDBOX_ACTIVE` is `true`; `AWS_ACCOUNT_ID` and `AWS_REGION` are set by hand each session | A new account each session | A permanent account per environment, with its IDs in the environment's variables |
+| When AWS exists | Workflows that touch AWS skip while the `AWS_ACCOUNT_ID` repository variable is empty; it and `AWS_REGION` are set by hand each session and deleted at tear-down | A new account each session | A permanent account per environment, with its IDs in the environment's variables |
 | First trust | `bootstrap-backend.sh` (the state bucket), then one Terraform root applied locally: the AWS layer and GitHub's OIDC trust together | GitHub can't reach an account before the OIDC trust exists, and an account lasts one session | The state bucket and the OIDC trust once per account, from an admin pipeline or an account vending process; the platform applied by a pipeline |
 | Image tags | The tag is the last commit that changed an image input; Terraform passes it to Argo CD | Stage 11 moves to digests committed in Git | Images deployed by immutable digest, updated in Git by CI |
 | Trivy gate | Fails on fixable CRITICAL for api and monitor; reports only for mlflow, airflow and pipeline | Those inherit upstream images whose fixes we can't make | A gate on every image, with exceptions recorded and reviewed |

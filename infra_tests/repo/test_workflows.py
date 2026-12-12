@@ -1,5 +1,5 @@
 """The GitHub workflows: pinned actions, least privilege, AWS only behind environments and
-SANDBOX_ACTIVE, and the images they build. Run by the repo-checks workflow."""
+a set AWS_ACCOUNT_ID, and the images they build. Run by the repo-checks workflow."""
 
 import re
 from pathlib import Path
@@ -55,7 +55,7 @@ def test_aws_jobs_skip_without_a_sandbox_and_use_their_own_environment():
         wf = yaml.safe_load((ROOT / ".github/workflows" / file).read_text())
         job = wf["jobs"][job_name]
         assert job["environment"] == env, file
-        assert "vars.SANDBOX_ACTIVE == 'true'" in job["if"], file
+        assert "vars.AWS_ACCOUNT_ID != ''" in job["if"], file
         assert f":role/{role}" in yaml.safe_dump(job), file
     plan = (ROOT / ".github/workflows/terraform-plan.yml").read_text()
     assert "-lock=false" in plan and "terraform apply" not in plan
@@ -75,3 +75,9 @@ def test_the_images_workflow_builds_and_pushes_every_image():
 
 def test_nothing_account_specific_in_workflows_and_scripts():
     assert_no_account_ids([*(ROOT / ".github").rglob("*.yml"), *(ROOT / "scripts").rglob("*.sh")])
+
+
+def test_no_workflow_uses_a_separate_on_off_variable():
+    # whether a sandbox is up is AWS_ACCOUNT_ID being set, nothing else
+    for path in WORKFLOWS.glob("*.yml"):
+        assert "SANDBOX_ACTIVE" not in path.read_text(), path.name

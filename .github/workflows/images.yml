@@ -2,8 +2,8 @@ name: images
 
 # Our five images: api, monitor, mlflow, airflow, pipeline (the task pods).
 #   pull request: build each one, run its own checks, scan it with Trivy; nothing pushed.
-#   push to main (an image input changed), or manual: only while a sandbox is active
-#     (repository variable SANDBOX_ACTIVE = "true"; otherwise every job is skipped, no
+#   push to main (an image input changed), or manual: only while a sandbox is up (the
+#     repository variable AWS_ACCOUNT_ID is set; otherwise every job is skipped, no
 #     build-only runs): build, check, scan, then push to ECR (the "build" environment,
 #     the github-build role through OIDC), tagged with scripts/image_tag.sh: the last
 #     commit that changed an image input. Tags are immutable: one already in ECR is skipped.
@@ -52,7 +52,7 @@ jobs:
   # every other job needs this one: skipped here, skipped everywhere
   tag:
     name: image tag
-    if: github.event_name == 'pull_request' || vars.SANDBOX_ACTIVE == 'true'
+    if: github.event_name == 'pull_request' || vars.AWS_ACCOUNT_ID != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -177,7 +177,7 @@ jobs:
 
   serve-deps:
     name: Slim serving install (clean virtualenv)
-    if: github.event_name == 'pull_request' || vars.SANDBOX_ACTIVE == 'true'
+    if: github.event_name == 'pull_request' || vars.AWS_ACCOUNT_ID != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -200,7 +200,7 @@ jobs:
   push:
     name: push ${{ matrix.name }} to ECR
     needs: [tag, build, serve-deps]
-    if: github.event_name != 'pull_request' && vars.SANDBOX_ACTIVE == 'true'
+    if: github.event_name != 'pull_request' && vars.AWS_ACCOUNT_ID != ''
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: build
