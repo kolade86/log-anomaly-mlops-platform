@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# The local part of tearing the platform down, after the terraform-apply workflow's
-# destroy (which removes Argo CD's apps first, then the AWS layer). Run by you: it
-# deletes AWS resources.
+# Tear the platform down, in the order that leaves nothing behind. Run by you: it deletes
+# AWS resources.
 #
 #   scripts/eks_down.sh [--yes]
 #
-# 1. refuse if the AWS layer's state still holds resources (run the destroy first);
-# 2. destroy terraform/github-oidc (GitHub's OIDC provider and its two roles);
+# 1. delete the root Application and wait until Argo CD has removed its apps (what they
+#    made: pods using RDS, any load balancer);
+# 2. terraform destroy (terraform/environments/dev: everything, GitHub's OIDC trust
+#    included; buckets and repositories are emptied first, force_destroy);
 # 3. list anything still tagged project=log-anomaly, and count the instances left.
 # Leaves the Terraform state bucket (docs/runbook-eks.md says how to delete it).
 set -euo pipefail
@@ -16,22 +17,37 @@ START=$(date +%s)
 
 APPROVE=()
 [ "${1:-}" = "--yes" ] && APPROVE=(-auto-approve)
-REGION=${AWS_REGION:-us-east-1}
+REGION=$(tf_out region 2>/dev/null || echo "${AWS_REGION:-us-east-1}")
 export AWS_REGION=$REGION AWS_DEFAULT_REGION=$REGION
 ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 STATE_BUCKET="log-anomaly-$ACCOUNT-tfstate"
 
-step "1 the AWS layer's state"
-# a state that can't be read is not an empty one: stop (bootstrap-backend.sh inits it)
-left=$(terraform -chdir="$TF_DIR" state list) ||
-  die "can't read the AWS layer's state: run terraform/bootstrap-backend.sh $REGION first"
-[ -z "$left" ] || die "the AWS layer still holds $(grep -c . <<<"$left") resources: run the terraform-apply workflow with action=destroy first"
-echo "empty"
+step "1 the root Application"
+clusters=$(aws eks list-clusters --query clusters --output text)
+if grep -qx log-anomaly <<<"$(tr '\t' '\n' <<<"$clusters")"; then
+  find_kubectl
+  aws eks update-kubeconfig --name log-anomaly --region "$REGION" --alias "$CONTEXT" >/dev/null
+  if kubectl -n argocd get applications.argoproj.io root >/dev/null 2>&1; then
+    kubectl -n argocd delete applications.argoproj.io root --wait=false
+    waited=0
+    until [ -z "$(kubectl -n argocd get applications.argoproj.io --no-headers 2>/dev/null)" ]; do
+      if [ "$waited" -ge 900 ]; then
+        echo "Applications still there after 15 min (destroying anyway):"
+        kubectl -n argocd get applications.argoproj.io || true
+        break
+      fi
+      sleep 15; waited=$((waited + 15))
+    done
+    echo "root Application gone after ${waited} s"
+  else
+    echo "no root Application"
+  fi
+else
+  echo "no cluster"
+fi
 
-step "2 GitHub OIDC trust (terraform/github-oidc)"
-terraform -chdir=terraform/github-oidc destroy -input=false "${APPROVE[@]}" \
-  -var "region=$REGION" \
-  -var 'github={owner="unused", owner_id="0", repository="unused", repo_id="0"}'
+step "2 terraform destroy"
+terraform -chdir="$TF_DIR" destroy -input=false "${APPROVE[@]}"
 
 step "3 what's left"
 left=$(aws resourcegroupstaggingapi get-resources --tag-filters Key=project,Values=log-anomaly \

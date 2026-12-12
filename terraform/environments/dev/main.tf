@@ -1,10 +1,12 @@
-# The sandbox environment: one account, one cluster. Applied by the terraform-apply
-# workflow (as the github-terraform role from terraform/github-oidc). Everything is tagged
-# project=log-anomaly.
+# The dev environment (in the Pluralsight sandbox): one account, one cluster, one root. Applied by
+# you, locally (docs/runbook-eks.md), in two steps: install_argocd = false (the whole AWS
+# layer, GitHub's OIDC trust and ECR included), then, once the images workflow has pushed
+# the images, install_argocd = true (Argo CD and the root Application). Everything is
+# tagged project=log-anomaly.
 
 locals {
   name           = "log-anomaly"
-  tags           = { project = "log-anomaly", environment = "sandbox", managed-by = "terraform" }
+  tags           = { project = "log-anomaly", environment = "dev", managed-by = "terraform" }
   secrets_prefix = "${local.name}/"
   # two zones EKS supports (by ID: zone names differ per account); not use1-az3
   az_ids = {
@@ -34,6 +36,15 @@ data "aws_partition" "current" {}
 
 data "aws_iam_session_context" "current" {
   arn = data.aws_caller_identity.current.arn
+}
+
+# GitHub's OIDC provider and the two roles the workflows assume (terraform-plan's
+# github-terraform, images' github-build)
+module "github_oidc" {
+  source = "../../modules/github-oidc"
+  name   = local.name
+  region = var.region
+  github = var.github
 }
 
 module "network" {
@@ -71,16 +82,20 @@ module "eks" {
   name               = local.name
   kubernetes_version = var.kubernetes_version
   subnet_ids         = module.network.public_subnet_ids
-  # the identity that applies (the github-terraform role) and any listed
-  admin_principal_arns = toset(concat([data.aws_iam_session_context.current.issuer_arn], var.eks_admin_principal_arns))
-  public_access_cidrs  = var.eks_public_access_cidrs
-  cluster_role_arn     = module.iam.cluster_role_arn
-  node_role_arn        = module.iam.node_role_arn
-  pod_identities       = local.pod_identities
-  max_pods             = var.max_pods
-  root_volume_gb       = var.node_volume_gb
-  addon_versions       = merge(var.addon_versions, var.metrics_server_addon ? {} : { metrics-server = null })
-  instance_tags        = local.tags
+  # you (eks_admin_principal_arns: the identity that applies must be one, to install Argo
+  # CD), and github-terraform (the plan workflow reads the Argo CD releases)
+  # (its ARN from known parts: a for_each key must be known when planning)
+  admin_principal_arns = toset(concat(var.eks_admin_principal_arns, [
+    "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/${module.github_oidc.terraform_role_name}",
+  ]))
+  public_access_cidrs = var.eks_public_access_cidrs
+  cluster_role_arn    = module.iam.cluster_role_arn
+  node_role_arn       = module.iam.node_role_arn
+  pod_identities      = local.pod_identities
+  max_pods            = var.max_pods
+  root_volume_gb      = var.node_volume_gb
+  addon_versions      = merge(var.addon_versions, var.metrics_server_addon ? {} : { metrics-server = null })
+  instance_tags       = local.tags
   node_groups = {
     platform = {
       size          = var.platform_node_count
@@ -147,4 +162,14 @@ module "argocd" {
     metricsServerAddon = var.metrics_server_addon
   }
   depends_on = [module.eks, module.secrets, aws_iam_role_policy.eso_rds_master]
+}
+
+# The identity that applies needs cluster admin to install Argo CD (no creator admin:
+# bootstrap_cluster_creator_admin_permissions = false). A warning, not an error: the
+# first apply doesn't need it.
+check "the_applier_is_a_cluster_admin" {
+  assert {
+    condition     = contains(var.eks_admin_principal_arns, data.aws_iam_session_context.current.issuer_arn)
+    error_message = "The identity applying (${data.aws_iam_session_context.current.issuer_arn}) isn't in eks_admin_principal_arns: it can't install Argo CD (install_argocd = true) or use kubectl."
+  }
 }

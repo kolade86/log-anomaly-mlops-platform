@@ -12,7 +12,7 @@ on:
       - deploy/**
       - monitoring/**
       - scripts/check_budget.py
-      - terraform/environments/sandbox/variables.tf  # the eks budget reads the node defaults
+      - terraform/environments/dev/variables.tf  # the eks budget reads the node defaults
       - .github/workflows/deploy-checks.yml
 
 permissions: {}

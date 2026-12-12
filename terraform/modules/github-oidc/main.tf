@@ -1,10 +1,10 @@
-# The first trust between GitHub Actions and this account, applied locally once per
-# sandbox (scripts/eks_up.sh): GitHub's OIDC provider and two roles. Everything else is
-# applied by the terraform-apply workflow, as github-terraform.
+# The trust between GitHub Actions and this account: GitHub's OIDC provider and two roles.
+# Part of the dev root, applied locally with everything else.
 #
 #   github-terraform  trusted only by jobs in the terraform-plan and terraform-apply
-#                     environments: plans and applies the AWS layer (the deployer policy
-#                     below), and is cluster admin (an EKS access entry)
+#                     environments: the terraform-plan workflow's read-only plan (the
+#                     deployer policy below, kept for an apply workflow), and cluster admin
+#                     (an EKS access entry: the plan reads the Argo CD releases)
 #   github-build      trusted only by jobs in the build environment: pushes our images
 #                     to ECR, nothing else
 
@@ -45,7 +45,7 @@ resource "aws_iam_openid_connect_provider" "github" {
 resource "aws_iam_role" "terraform" {
   name                 = "${var.name}-github-terraform"
   assume_role_policy   = local.trust["terraform"]
-  max_session_duration = 7200 # an apply with EKS takes ~30 min; a destroy too
+  max_session_duration = 7200
 }
 
 # The deployer policy: what the AWS layer needs, no more than the sandbox's services.

@@ -20,7 +20,7 @@ rollback, and monitoring against SLOs.
 | 6 | FastAPI `/detect`, `/health`, `/metrics` | done ([evidence](docs/results/2026-12-10-stage6-api/)) |
 | 7 | Monitoring locally: Prometheus, Grafana, Evidently | done ([evidence](docs/results/2026-12-10-stage7-monitoring/)) |
 | 8 | Local Kubernetes rehearsal: Argo CD, Helm for MLflow and Airflow | done ([evidence](docs/results/2026-12-11-stage8-kind-gitops/)) |
-| 9 | Terraform AWS layer + Argo CD bootstrap, through GitHub OIDC workflows; Pod Identity, Secrets Manager + ESO | in progress ([runbook](docs/runbook-eks.md), [sandbox trade-offs](docs/sandbox-tradeoffs.md)) |
+| 9 | Terraform AWS layer (one root, applied locally) + Argo CD bootstrap; images pushed through GitHub OIDC; Pod Identity, Secrets Manager + ESO | in progress ([runbook](docs/runbook-eks.md), [sandbox trade-offs](docs/sandbox-tradeoffs.md)) |
 | 10 | Security hardening (ESO and Pod Identity moved into stage 9) | planned |
 | 11 | App CD: image deployed by digest | planned |
 | 12 | Model CD: promotion PR, Argo Rollouts canary, rollback | planned |

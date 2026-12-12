@@ -1,0 +1,89 @@
+# Read by the scripts (terraform output -raw <name>). They name the account: print them,
+# never commit them.
+
+output "cluster_name" {
+  value = module.eks.cluster_name
+}
+
+output "region" {
+  value = var.region
+}
+
+output "ecr_registry" {
+  value = module.ecr.registry
+}
+
+output "rds_endpoint" {
+  value = module.rds.endpoint
+}
+
+output "rds_master_secret_arn" {
+  value = module.rds.master_secret_arn
+}
+
+output "rds_engine_version" {
+  value = module.rds.engine_version
+}
+
+output "bucket_names" {
+  value = module.storage.bucket_names
+}
+
+output "addon_versions" {
+  description = "The add-on versions installed (pin the defaulted ones in addon_versions)."
+  value       = module.eks.addon_versions
+}
+
+output "secret_names" {
+  description = "The platform's secrets in Secrets Manager (names only: values never reach state)."
+  value       = module.secrets.names
+}
+
+output "iam_role_count" {
+  description = "IAM roles of this project (the GitHub roles included). The sandbox allows 10 in all, service-linked roles included if they count."
+  value       = module.iam.role_count + module.github_oidc.role_count
+  precondition {
+    condition     = module.iam.role_count + module.github_oidc.role_count <= 10
+    error_message = "More than 10 IAM roles: the sandbox's limit."
+  }
+}
+
+output "expected_node_allocatable_memory_mib" {
+  description = "t3.medium: capacity ~3,851 Mi - (255 Mi + 11 Mi x maxPods) - 100 Mi eviction."
+  value       = floor((3943368 - (255 + 11 * var.max_pods + 100) * 1024) / 1024)
+}
+
+output "kubernetes_version" {
+  value = var.kubernetes_version
+}
+
+output "repo_url" {
+  value = var.repo_url
+}
+
+output "github_build_role_arn" {
+  description = "The images workflow assumes it (built from the AWS_ACCOUNT_ID repository variable)."
+  value       = module.github_oidc.build_role_arn
+}
+
+output "github_terraform_role_arn" {
+  description = "The terraform-plan workflow assumes it."
+  value       = module.github_oidc.terraform_role_arn
+}
+
+# The terraform-plan workflow plans the pull request's code with the inputs of the last
+# local apply, read from here: it computes none of its own.
+output "applied_inputs" {
+  description = "The variables of the last apply, for the terraform-plan workflow."
+  value = {
+    region                   = var.region
+    github                   = var.github
+    app_role_mode            = var.app_role_mode
+    eks_admin_principal_arns = var.eks_admin_principal_arns
+    eks_public_access_cidrs  = var.eks_public_access_cidrs
+    install_argocd           = var.install_argocd
+    repo_url                 = var.repo_url
+    target_revision          = var.target_revision
+    image_tag                = var.image_tag
+  }
+}

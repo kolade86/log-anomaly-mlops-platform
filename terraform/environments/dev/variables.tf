@@ -12,8 +12,27 @@ variable "region" {
   }
 }
 
+variable "github" {
+  description = <<-EOT
+    The repository whose workflows may assume the GitHub roles, with the numeric IDs of
+    its owner and itself (GitHub's ID-qualified OIDC subject:
+    repo:<owner>@<owner-id>/<repo>@<repo-id>:environment:<environment>). The IDs:
+    https://api.github.com/repos/<owner>/<repo> (owner.id and id).
+  EOT
+  type = object({
+    owner      = string
+    owner_id   = string
+    repository = string
+    repo_id    = string
+  })
+  validation {
+    condition     = can(regex("^[0-9]+$", var.github.owner_id)) && can(regex("^[0-9]+$", var.github.repo_id))
+    error_message = "owner_id and repo_id are GitHub's numeric IDs."
+  }
+}
+
 variable "eks_public_access_cidrs" {
-  description = "Who may reach the EKS API's public endpoint. Open by default: GitHub-hosted runners (the terraform workflows) have no fixed addresses. Production: a private endpoint reached from self-hosted runners or a VPN (docs/sandbox-tradeoffs.md)."
+  description = "Who may reach the EKS API's public endpoint. Open by default: GitHub-hosted runners (the terraform-plan workflow) have no fixed addresses. Production: a private endpoint reached from self-hosted runners or a VPN (docs/sandbox-tradeoffs.md)."
   type        = list(string)
   default     = ["0.0.0.0/0"]
   validation {
@@ -23,9 +42,12 @@ variable "eks_public_access_cidrs" {
 }
 
 variable "eks_admin_principal_arns" {
-  description = "IAM principals made cluster admin besides the identity that applies (the github-terraform role): e.g. your own, for kubectl. Set by the workflows from the EKS_ADMIN_ARNS repository variable."
+  description = "IAM principals made cluster admin: you (the identity that applies, as a role or user ARN; an assumed role's session ARN won't do). github-terraform is added automatically."
   type        = list(string)
-  default     = []
+  validation {
+    condition     = length(var.eks_admin_principal_arns) > 0 && alltrue([for a in var.eks_admin_principal_arns : can(regex("^arn:aws:iam::[0-9]{12}:(role|user)/", a))])
+    error_message = "Give at least one IAM role or user ARN (arn:aws:iam::<account-id>:role/<name>)."
+  }
 }
 
 variable "app_role_mode" {
@@ -145,9 +167,9 @@ variable "rds_storage_gb" {
 # --- Argo CD and the platform (install_argocd = true) ---------------------------------
 
 variable "install_argocd" {
-  description = "Install Argo CD and the root Application. The terraform-apply workflow applies the AWS layer with false first (the cluster must exist before the helm provider can reach it), then true."
+  description = "Install Argo CD and the root Application. false for the first apply (the AWS layer: the cluster must exist before the helm provider can reach it, and the images aren't in ECR yet); true for the second, once the images workflow has pushed them."
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "argocd_chart_version" {
@@ -157,7 +179,7 @@ variable "argocd_chart_version" {
 }
 
 variable "repo_url" {
-  description = "This repository's HTTPS clone URL (Argo CD syncs from it; the workflows set it)."
+  description = "This repository's HTTPS clone URL (Argo CD syncs from it)."
   type        = string
   default     = ""
   validation {
@@ -173,7 +195,7 @@ variable "target_revision" {
 }
 
 variable "image_tag" {
-  description = "The tag of our images in ECR: the last commit that changed an image input (scripts/image_tag.sh, as in the images workflow)."
+  description = "The tag of our images in ECR: the last commit that changed an image input. The images workflow prints it in its summary; locally, scripts/image_tag.sh on main gives the same."
   type        = string
   default     = ""
   validation {

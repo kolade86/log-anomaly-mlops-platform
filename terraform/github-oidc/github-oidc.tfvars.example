@@ -1,9 +1,0 @@
-# Copy to github-oidc.tfvars (gitignored) and fill in. Placeholders only in this file.
-# The numeric IDs: https://api.github.com/repos/<owner>/<repo> (owner.id and id).
-region = "us-east-1"
-github = {
-  owner      = "<owner>"
-  owner_id   = "<owner-id>"
-  repository = "<repo>"
-  repo_id    = "<repo-id>"
-}

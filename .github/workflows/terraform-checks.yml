@@ -1,7 +1,8 @@
 name: terraform-checks
 
-# Offline checks of both Terraform roots: fmt, validate, terraform test (the sandbox's
-# limits and the OIDC trust, with mocked providers) and tflint. No AWS credentials.
+# Offline checks of the Terraform root (terraform/environments/dev) and its modules:
+# fmt, validate, terraform test (the sandbox's limits and the OIDC trust, with mocked
+# providers) and tflint. No AWS credentials.
 on:
   pull_request:
     branches: [main]
@@ -22,13 +23,9 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        root: [environments/sandbox, github-oidc]
     defaults:
       run:
-        working-directory: terraform/${{ matrix.root }}
+        working-directory: terraform/environments/dev
 
     steps:
       - name: Checkout
@@ -43,7 +40,7 @@ jobs:
           terraform_wrapper: false
 
       - name: terraform fmt
-        run: terraform fmt -check -recursive -diff
+        run: terraform fmt -check -recursive -diff ../..
 
       - name: terraform validate (no backend)
         run: |

@@ -1,17 +1,15 @@
 #!/usr/bin/env bash
-# Create this account's Terraform state bucket (once per account), write backend.hcl for
-# both roots and run terraform init in each. Run by you, never by an assistant: it writes
-# to AWS. scripts/eks_up.sh runs it.
+# Create this account's Terraform state bucket (once per account), write backend.hcl and
+# run terraform init for terraform/environments/dev. Run by you, never by an
+# assistant: it writes to AWS. scripts/eks_up.sh runs it.
 #
 #   terraform/bootstrap-backend.sh [region]      (default: AWS_REGION, else us-east-1)
 #
 # The bucket: log-anomaly-<account-id>-tfstate, versioned, encrypted (SSE-S3), public
 # access blocked, tagged project=log-anomaly. Locking: S3 lock files (use_lockfile), so
-# no DynamoDB table. One bucket, one key per root:
-#   github-oidc/terraform.tfstate   terraform/github-oidc (applied locally, once)
-#   sandbox/terraform.tfstate       terraform/environments/sandbox (the workflows)
-# backend.hcl is gitignored (the bucket name holds the account ID); the workflows pass
-# the same settings on the command line.
+# no DynamoDB table. Key: dev/terraform.tfstate.
+# backend.hcl is gitignored (the bucket name holds the account ID); the terraform-plan
+# workflow passes the same settings on the command line.
 # Safe to re-run. scripts/eks_down.sh leaves this bucket; it says how to delete it.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -42,17 +40,15 @@ aws s3api put-public-access-block --bucket "$BUCKET" --public-access-block-confi
 aws s3api put-bucket-tagging --bucket "$BUCKET" \
   --tagging 'TagSet=[{Key=project,Value=log-anomaly},{Key=purpose,Value=terraform-state}]'
 
-for root in github-oidc:github-oidc environments/sandbox:sandbox; do
-  dir=${root%%:*} key=${root##*:}
-  cat > "$dir/backend.hcl" <<HCL
+dir=environments/dev
+cat > "$dir/backend.hcl" <<HCL
 bucket       = "$BUCKET"
-key          = "$key/terraform.tfstate"
+key          = "dev/terraform.tfstate"
 region       = "$REGION"
 encrypt      = true
 use_lockfile = true
 HCL
-  echo "wrote $dir/backend.hcl"
-  terraform -chdir="$dir" init -input=false -reconfigure -backend-config=backend.hcl >/dev/null
-  echo "terraform init: $dir"
-done
+echo "wrote $dir/backend.hcl"
+terraform -chdir="$dir" init -input=false -reconfigure -backend-config=backend.hcl >/dev/null
+echo "terraform init: $dir"
 echo "bootstrap-backend: done in $(( $(date +%s) - START )) s"
