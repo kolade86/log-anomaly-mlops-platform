@@ -1,0 +1,12 @@
+# EKS: images from ECR and the buckets come from the root Application's facts (imageRegistry,
+# imageTag, region, captureBucket, dvcBucket). S3 through EKS Pod Identity: no endpoint,
+# no keys.
+s3EndpointUrl: ""
+objectstoreSecretName: ""
+nodeSelector:
+  pool: platform
+api:
+  replicas: 2
+  # Model CD: the registry version the API serves on EKS, pinned here in Git (a PR
+  # changes it). "": no API pods (a new account's registry has no model yet).
+  modelVersion: ""

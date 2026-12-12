@@ -9,8 +9,11 @@ workers: 2
 jobExecution: false
 
 # The server proxies artifacts, so clients never need storage credentials.
+# kind: SeaweedFS at an endpoint (keys in the secret); EKS: the account's bucket (from
+# the root Application's facts), through EKS Pod Identity (no endpoint, no keys).
 artifactsDestination: s3://mlflow
 s3EndpointUrl: http://objectstore.external:8333
+region: us-east-1  # boto3 needs one, even for SeaweedFS
 
 # Host headers MLflow accepts (DNS-rebinding protection): in-cluster clients and the
 # port-forwarded UI.
@@ -22,8 +25,9 @@ allowedHosts:
   - localhost:*
   - 127.0.0.1:*
 
-# MLFLOW_BACKEND_STORE_URI, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (kind: created by
-# scripts/kind_up.sh from .env; stage 10: Secrets Manager through ESO)
+# MLFLOW_BACKEND_STORE_URI, plus AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY on kind
+# (kind: created by scripts/kind_up.sh from .env; EKS: an ExternalSecret from Secrets
+# Manager, in platform-base)
 secretName: mlflow
 
 priorityClassName: log-anomaly-platform

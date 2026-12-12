@@ -1,0 +1,8 @@
+{{- /* EKS: ESO writes Secrets into these before their apps (later waves) create them */}}
+{{- range .Values.namespaces }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ . }}
+{{- end }}

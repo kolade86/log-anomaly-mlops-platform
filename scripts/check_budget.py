@@ -1,7 +1,7 @@
 """Check the platform's resource requests against t3.medium node pools.
 
-    python scripts/check_budget.py --rendered [--env kind]   # CI: renders every app (helm)
-    python scripts/check_budget.py --live                    # the current kube context
+    python scripts/check_budget.py --rendered [--env kind|eks]   # CI: renders every app (helm)
+    python scripts/check_budget.py --live [--env kind|eks]       # the current kube context
 
 Rendered: renders the app of apps (deploy/argocd/apps) and every Application in it, the
 same charts, versions and values Argo CD uses, then sums the pods' requests per node
@@ -13,8 +13,13 @@ Fails (exit 1) if:
 - a pod requests more than one node's allocatable (it would stay Pending);
 - a pool's requests exceed its nodes' allocatable.
 
-Pools and sizes come from deploy/kind/gen_config.py: 4 platform and 1 training node,
-each with a t3.medium's allocatable (3,388,360 Ki, 1,930 m).
+Pools and sizes (--env, alias --profile):
+- kind: deploy/kind/gen_config.py: 4 platform and 1 training node, each with a
+  t3.medium's allocatable as kind emulates it (3,388,360 Ki, 1,930 m);
+- eks: terraform/environments/sandbox (node counts, maxPods): a t3.medium's capacity
+  less EKS's reservation, 255 Mi + 11 Mi x maxPods, and the 100 Mi eviction threshold
+  (maxPods 30: 3,241,928 Ki), 1,930 m. EKS runs no control-plane node, but its add-ons
+  run pods on the nodes: the rendered mode counts them (EKS_SYSTEM below).
 """
 
 from __future__ import annotations
@@ -22,6 +27,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -37,7 +43,7 @@ API_VERSIONS = ["monitoring.coreos.com/v1", "argoproj.io/v1alpha1"]
 # limits on them, but counts their requests)
 SYSTEM_PODS = re.compile(
     r"^(kube-system/(coredns|etcd|kindnet|kube-apiserver|kube-controller-manager|kube-proxy"
-    r"|kube-scheduler)-|local-path-storage/)"
+    r"|kube-scheduler|aws-node|eks-pod-identity-agent|metrics-server)-|local-path-storage/)"
 )
 
 
@@ -49,9 +55,57 @@ def _gen_config():
 
 
 GEN = _gen_config()
-NODE_MEMORY = GEN.T3_MEDIUM_MEMORY_KI * 1024  # bytes
+NODE_MEMORY = GEN.T3_MEDIUM_MEMORY_KI * 1024  # bytes (set per environment by configure())
 NODE_CPU = GEN.T3_MEDIUM_CPU_M  # millicores
 POOLS = {"platform": GEN.PLATFORM_WORKERS, "training": GEN.TRAINING_WORKERS}
+
+# EKS: a t3.medium's memory capacity as the kubelet reports it, and the reservation
+T3_MEDIUM_CAPACITY_KI = 3_943_368
+TF_VARIABLES = ROOT / "terraform/environments/sandbox/variables.tf"
+# Example facts for rendering the eks apps (Terraform passes the real ones)
+EKS_FACTS = {
+    "region": "us-east-1",
+    "ecrRegistry": "123456789012.dkr.ecr.us-east-1.amazonaws.com",
+    "imageTag": "0123456789ab",
+    "rdsEndpoint": "log-anomaly.example.us-east-1.rds.amazonaws.com",
+    "buckets": {"dvc": "log-anomaly-123456789012-dvc", "mlflow": "log-anomaly-123456789012-mlflow",
+                "capture": "log-anomaly-123456789012-capture",
+                "airflowLogs": "log-anomaly-123456789012-airflow-logs"},
+    "rdsMasterSecretArn": "arn:aws:secretsmanager:us-east-1:123456789012:secret:rds!db-example",
+    "secretsPrefix": "log-anomaly/",
+    "metricsServerAddon": True,
+}  # fmt: skip
+# EKS's managed add-ons: pods on our nodes that no chart of ours renders. Requests as the
+# add-ons ship them for 1.37 (estimates where noted; --live measures the real ones).
+#   name, kind, pool ("daemon": every node), replicas, cpu (m), memory (Mi)
+EKS_SYSTEM = [
+    ("kube-system/aws-node (vpc-cni)", "DaemonSet", "daemon", 1, 25, 0),
+    ("kube-system/kube-proxy", "DaemonSet", "daemon", 1, 100, 0),
+    ("kube-system/eks-pod-identity-agent", "DaemonSet", "daemon", 1, 25, 32),  # estimate
+    ("kube-system/coredns", "Deployment", "platform", 2, 100, 70),
+    ("kube-system/metrics-server (add-on)", "Deployment", "platform", 2, 100, 200),  # estimate
+]
+
+
+def _tf_default(name: str) -> int:
+    text = TF_VARIABLES.read_text()
+    m = re.search(rf'variable "{name}" \{{.*?default\s*=\s*(\d+)', text, re.S)
+    if not m:
+        raise SystemExit(f"{TF_VARIABLES}: no default for {name}")
+    return int(m.group(1))
+
+
+def eks_allocatable_ki(max_pods: int) -> int:
+    return T3_MEDIUM_CAPACITY_KI - (255 + 11 * max_pods + 100) * 1024
+
+
+def configure(env: str) -> None:
+    """Node sizes and pool sizes for the environment."""
+    global NODE_MEMORY, POOLS
+    if env == "eks":
+        NODE_MEMORY = eks_allocatable_ki(_tf_default("max_pods")) * 1024
+        POOLS = {"platform": _tf_default("platform_node_count"),
+                 "training": _tf_default("training_node_count")}  # fmt: skip
 
 
 # --- quantities -------------------------------------------------------------------
@@ -146,14 +200,17 @@ def helm_template(args: list[str]) -> list[dict]:
 
 
 def render_apps(env: str) -> list[tuple[str, list[dict]]]:
-    root = helm_template(["root", "deploy/argocd/apps", "--set", f"env={env}",
-                          "--set", "repoURL=https://example.invalid/repo.git"])  # fmt: skip
+    args = ["root", "deploy/argocd/apps", "--set", f"env={env}",
+            "--set", "repoURL=https://example.invalid/repo.git"]  # fmt: skip
+    if env == "eks":
+        args += ["--set-json", f"facts={json.dumps(EKS_FACTS)}"]
+    root = helm_template(args)
     # Argo CD itself: installed by the bootstrap (scripts/kind_up.sh), not from the apps
     version = re.search(r"^ARGOCD_CHART_VERSION=(\S+)", (ROOT / "scripts/kind_up.sh").read_text(),
                         re.M).group(1)  # fmt: skip
     rendered = [("argocd", helm_template([
         "argocd", "argo-cd", "--repo", "https://argoproj.github.io/argo-helm",
-        "--version", version, "-n", "argocd", "-f", f"deploy/argocd/values-{env}.yaml",
+        "--version", version, "-n", "argocd", "-f", "deploy/argocd/values.yaml",
     ]))]  # fmt: skip
     for app in root:
         if app.get("kind") != "Application":
@@ -168,6 +225,12 @@ def render_apps(env: str) -> list[tuple[str, list[dict]]]:
             if "ref" not in s
             for v in (s.get("helm") or {}).get("valueFiles", [])
         ]
+        # the facts the root Application passes on (EKS), after the value files
+        inline = (chart.get("helm") or {}).get("valuesObject")
+        if name == "log-anomaly":
+            # count the API as serving, even where no model is pinned yet (EKS before
+            # the first training run): the budget must hold once it is
+            inline = {**(inline or {}), "api": {"modelVersion": "1"}}
         if "chart" in chart:
             args = [name, chart["chart"], "--repo", chart["repoURL"],
                     "--version", chart["targetRevision"], "-n", ns]  # fmt: skip
@@ -175,6 +238,11 @@ def render_apps(env: str) -> list[tuple[str, list[dict]]]:
         else:
             args = [name, chart["path"], "-n", ns]
             args += [a for v in values for a in ("-f", f"{chart['path']}/{v}")]
+        if inline:
+            facts_file = ROOT / ".budget" / f"{name}.json"
+            facts_file.parent.mkdir(exist_ok=True)
+            facts_file.write_text(json.dumps(inline))
+            args += ["-f", str(facts_file)]
         rendered.append((name, helm_template(args)))
     return rendered
 
@@ -198,6 +266,12 @@ def reloader_resources(docs: list[dict]) -> dict:
 
 def rendered_pods(env: str) -> list[Pod]:
     pods = []
+    if env == "eks":
+        for name, kind, pool, n, cpu, mem in EKS_SYSTEM:
+            pod = Pod(name, kind, pool, n, cpu, mem * 2**20)
+            if pool == "daemon":
+                pod.daemon_pools = ("platform", "training")  # they tolerate every taint
+            pods.append(pod)
     for app, docs in render_apps(env):
         reloader = reloader_resources(docs)
         for d in docs:
@@ -282,7 +356,8 @@ def summarize(totals: dict) -> list[str]:
 
 
 def kubectl_json(*args: str) -> dict:
-    out = subprocess.run(["kubectl", *args, "-o", "json"], check=True, capture_output=True,
+    kubectl = os.environ.get("KUBECTL", "kubectl")  # scripts/lib/eks.sh: one matching the cluster
+    out = subprocess.run([kubectl, *args, "-o", "json"], check=True, capture_output=True,
                          text=True).stdout  # fmt: skip
     return json.loads(out)
 
@@ -330,8 +405,11 @@ def main() -> int:
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--rendered", action="store_true", help="render the charts (helm)")
     mode.add_argument("--live", action="store_true", help="the pods in the current cluster")
-    p.add_argument("--env", default="kind")
+    p.add_argument("--env", "--profile", default="kind", choices=["kind", "eks"])
     a = p.parse_args()
+    configure(a.env)
+    nodes = sum(POOLS.values())
+    print(f"{a.env}: {nodes} nodes, each {mib(NODE_MEMORY)} and {NODE_CPU}m allocatable\n")
     errors = report_rendered(rendered_pods(a.env)) if a.rendered else report_live()
     for e in errors:
         print(f"FAIL {e}", file=sys.stderr)

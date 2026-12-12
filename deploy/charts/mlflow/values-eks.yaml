@@ -1,0 +1,6 @@
+# EKS: the image (ECR), artifactsDestination (the mlflow bucket) and region come from the
+# root Application's facts. S3 through EKS Pod Identity: no endpoint, no keys. The
+# backend store URI (RDS, sslmode=require) is in the mlflow secret.
+s3EndpointUrl: ""
+nodeSelector:
+  pool: platform

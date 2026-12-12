@@ -65,6 +65,7 @@ def test_one_run_at_a_time_manual_trigger_only(dag):
     assert dag.catchup is False
     assert dag.params["git_ref"] == "main"
     assert dag.params["force_train"] is False
+    assert dag.params["force_all"] is False
 
 
 def test_retries_only_on_transient_tasks(dag):

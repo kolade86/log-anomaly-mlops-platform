@@ -29,8 +29,9 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
-[ -f compose.yaml ] && grep -q '^name = "log-anomaly"' pyproject.toml \
-  || { echo "refusing: $ROOT is not the log-anomaly repo" >&2; exit 1; }
+if ! { [ -f compose.yaml ] && grep -q '^name = "log-anomaly"' pyproject.toml; }; then
+  echo "refusing: $ROOT is not the log-anomaly repo" >&2; exit 1
+fi
 
 MODE=default
 case "${1:-}" in

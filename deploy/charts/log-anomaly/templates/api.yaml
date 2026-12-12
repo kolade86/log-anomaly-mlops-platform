@@ -5,7 +5,7 @@ metadata:
   name: api
   labels: {app.kubernetes.io/name: api, app.kubernetes.io/part-of: log-anomaly}
 spec:
-  replicas: {{ $v.replicas }}
+  replicas: {{ if $v.modelVersion }}{{ $v.replicas }}{{ else }}0{{ end }}
   selector:
     matchLabels: {app.kubernetes.io/name: api}
   template:
@@ -13,6 +13,7 @@ spec:
       labels: {app.kubernetes.io/name: api, app.kubernetes.io/part-of: log-anomaly}
     spec:
       enableServiceLinks: false
+      serviceAccountName: api
       automountServiceAccountToken: false
       priorityClassName: {{ $v.priorityClassName }}
       securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
@@ -21,14 +22,17 @@ spec:
       {{- end }}
       containers:
         - name: api
-          image: {{ include "log-anomaly.image" (dict "image" $v.image "tag" .Values.imageTag) }}
+          image: {{ include "log-anomaly.image" (dict "image" $v.image "root" .) }}
           imagePullPolicy: IfNotPresent
           env:
             - {name: MODEL_NAME, value: {{ $v.modelName | quote }}}
-            - {name: MODEL_VERSION, value: {{ required "api.modelVersion is required" $v.modelVersion | quote }}}
+            - {name: MODEL_VERSION, value: {{ $v.modelVersion | default "none" | quote }}}
             - {name: MLFLOW_TRACKING_URI, value: {{ .Values.mlflowTrackingUri | quote }}}
             - {name: CAPTURE_ENABLED, value: {{ $v.capture | quote }}}
-            - {name: CAPTURE_ENDPOINT_URL, value: {{ .Values.s3EndpointUrl | quote }}}
+            - {name: CAPTURE_BUCKET, value: {{ .Values.captureBucket | quote }}}
+            {{- with .Values.s3EndpointUrl }}
+            - {name: CAPTURE_ENDPOINT_URL, value: {{ . | quote }}}
+            {{- end }}
             {{- include "log-anomaly.objectstoreEnv" . | nindent 12 }}
           ports:
             - {name: http, containerPort: 8000}
@@ -51,6 +55,8 @@ spec:
       volumes:
         - name: tmp  # HOME and the model download; nothing else is writable
           emptyDir: {sizeLimit: 512Mi}
+---
+{{ include "log-anomaly.serviceAccount" (dict "name" "api") }}
 ---
 apiVersion: v1
 kind: Service

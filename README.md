@@ -20,8 +20,8 @@ rollback, and monitoring against SLOs.
 | 6 | FastAPI `/detect`, `/health`, `/metrics` | done ([evidence](docs/results/2026-12-10-stage6-api/)) |
 | 7 | Monitoring locally: Prometheus, Grafana, Evidently | done ([evidence](docs/results/2026-12-10-stage7-monitoring/)) |
 | 8 | Local Kubernetes rehearsal: Argo CD, Helm for MLflow and Airflow | done ([evidence](docs/results/2026-12-11-stage8-kind-gitops/)) |
-| 9 | Terraform AWS layer + Argo CD bootstrap | planned |
-| 10 | Security: Pod Identity, Secrets Manager + ESO | planned |
+| 9 | Terraform AWS layer + Argo CD bootstrap, through GitHub OIDC workflows; Pod Identity, Secrets Manager + ESO | in progress ([runbook](docs/runbook-eks.md), [sandbox trade-offs](docs/sandbox-tradeoffs.md)) |
+| 10 | Security hardening (ESO and Pod Identity moved into stage 9) | planned |
 | 11 | App CD: image deployed by digest | planned |
 | 12 | Model CD: promotion PR, Argo Rollouts canary, rollback | planned |
 | 13 | Live traffic: HDFS replay + Kubernetes log shipping | planned |
@@ -403,7 +403,8 @@ scripts/kind_down.sh               # deletes the cluster only; the registry, run
   CPU), so a pod that wouldn't fit on EKS stays Pending here too.
   ([deploy/kind/gen_config.py](deploy/kind/gen_config.py))
 - **GitOps.** `kind_up.sh` installs only Argo CD and one root Application
-  ([deploy/argocd/apps/](deploy/argocd/apps/)); Argo CD installs the rest in sync waves
+  ([deploy/argocd/root/](deploy/argocd/root/), rendering
+  [deploy/argocd/apps/](deploy/argocd/apps/)); Argo CD installs the rest in sync waves
   and keeps it as Git says (prune, self-heal): Argo Rollouts, metrics-server, a lean
   kube-prometheus-stack (our rules as PrometheusRules, our dashboards, ServiceMonitors for
   the API and the monitor), MLflow ([our chart](deploy/charts/mlflow/), 2 workers, no job
@@ -411,7 +412,7 @@ scripts/kind_down.sh               # deletes the cluster only; the registry, run
   ([deploy/charts/log-anomaly/](deploy/charts/log-anomaly/): the API pinned to a model
   version, the monitor). Every chart and third-party image is pinned (images by digest).
 - **No secrets in Git.** `kind_up.sh` creates the Kubernetes Secrets from `.env`, and puts
-  the repo URL into the root app (stage 10 moves to Secrets Manager and External Secrets).
+  the repo URL into the root app (on EKS: Secrets Manager and External Secrets, stage 9).
 - **The external services** are `postgres.external` and `objectstore.external`
   (ExternalName Services); the compose containers join kind's Docker network.
 - **Our images** are built from the commit that last changed an image input and loaded
@@ -423,7 +424,7 @@ scripts/kind_down.sh               # deletes the cluster only; the registry, run
   [docker/airflow/Dockerfile](docker/airflow/Dockerfile) builds both), plus the
   pipeline's virtualenv. Finished task pods are kept, so `kubectl logs` shows a task's
   output.
-- **The budget is checked.** `scripts/check_budget.py --rendered` (in CI) renders every
+- **The budget is checked.** `scripts/check_budget.py --rendered` (in the deploy-checks workflow) renders every
   chart and fails on a pod without requests and limits, a pod larger than a node, or a
   pool whose requests exceed its nodes; `--live` does the same for the running cluster.
 
@@ -453,6 +454,8 @@ scripts/clean_local.sh --all       # also delete the kind cluster, the Docker vo
 
 - [Design](docs/design.md)
 - [SLOs](docs/slo.md)
+- [Runbook: the platform on EKS](docs/runbook-eks.md)
+- [Sandbox trade-offs: what the sandbox forces, and what production would do](docs/sandbox-tradeoffs.md)
 - [Results and evidence](docs/results/)
 
 ## Dataset credit

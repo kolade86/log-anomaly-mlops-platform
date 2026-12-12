@@ -12,12 +12,15 @@ spec:
   project: default
   source:
     repoURL: {{ .root.Values.repoURL }}
-    targetRevision: {{ .root.Values.targetRevision }}
+    targetRevision: {{ .root.Values.targetRevision | quote }}
     path: {{ .path }}
     helm:
       releaseName: {{ .name }}
       {{- with .valueFiles }}
       valueFiles: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .values }}
+      valuesObject: {{- toYaml . | nindent 8 }}
       {{- end }}
   destination:
     server: https://kubernetes.default.svc
@@ -49,10 +52,14 @@ spec:
       targetRevision: {{ .chart.version }}
       helm:
         releaseName: {{ .name }}
-        valueFiles:
+        valueFiles:  # shared, then this environment's differences
+          - $values/deploy/values/{{ .name }}/values.yaml
           - $values/deploy/values/{{ .name }}/{{ .root.Values.env }}.yaml
+        {{- with .values }}
+        valuesObject: {{- toYaml . | nindent 10 }}
+        {{- end }}
     - repoURL: {{ .root.Values.repoURL }}
-      targetRevision: {{ .root.Values.targetRevision }}
+      targetRevision: {{ .root.Values.targetRevision | quote }}
       ref: values
   destination:
     server: https://kubernetes.default.svc

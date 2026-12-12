@@ -1,0 +1,3 @@
+# External Secrets Operator on EKS: no differences from values.yaml (it isn't installed on
+# kind, where the Secrets come from .env).
+{}

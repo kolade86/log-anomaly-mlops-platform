@@ -1,9 +1,18 @@
-# One image tag for our images (the git SHA they were built from); set per environment.
+# Our images: <imageRegistry><image>:<imageTag>. The tag is the git SHA they were built
+# from; set per environment (kind: values-kind.yaml; EKS: the root Application's facts,
+# with imageRegistry = the ECR registry).
+imageRegistry: ""
 imageTag: ""
 mlflowTrackingUri: http://mlflow.mlflow.svc:5000
+region: us-east-1  # boto3 needs one, even for SeaweedFS
+
+# The object store: capture and the DVC remote. kind: SeaweedFS at an endpoint, with keys
+# from a Secret. EKS: S3 itself, through EKS Pod Identity (s3EndpointUrl and
+# objectstoreSecretName empty; the service accounts below get the platform role).
 s3EndpointUrl: http://objectstore.external:8333
-# AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY for the object store (capture, DVC remote)
-objectstoreSecretName: objectstore
+objectstoreSecretName: objectstore  # AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+captureBucket: capture
+dvcBucket: dvc
 nodeSelector: {}
 
 podSecurityContext:
@@ -18,7 +27,8 @@ api:
   image: log-anomaly/api
   replicas: 1
   modelName: log-anomaly-detector
-  # Model CD: the registry version this API serves, pinned in Git (never an alias)
+  # Model CD: the registry version this API serves, pinned in Git (never an alias). Empty:
+  # no API pods (a new account's registry has no model yet).
   modelVersion: ""
   capture: true
   priorityClassName: log-anomaly-inference

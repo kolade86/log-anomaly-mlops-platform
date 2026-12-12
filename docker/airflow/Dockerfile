@@ -20,6 +20,7 @@ ARG PYTHON_IMAGE=python:3.12.16-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab265
 # provider brings the DB drivers (psycopg2, asyncpg): a task talks to the API server,
 # not the DB, but Airflow core builds its (unused) engines from the chart's
 # SQL_ALCHEMY_CONN on import, and that needs them.
+# The amazon provider uploads a task's log to S3 when it ends (EKS: remote logging).
 FROM ${PYTHON_IMAGE} AS pipeline
 ARG AIRFLOW_VERSION
 ARG PYTHON_VERSION
@@ -34,6 +35,7 @@ RUN python -m venv /opt/airflow-venv \
       apache-airflow-providers-standard \
       apache-airflow-providers-cncf-kubernetes \
       apache-airflow-providers-postgres \
+      apache-airflow-providers-amazon \
       --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-${AIRFLOW_VERSION}/constraints-${PYTHON_VERSION}.txt"
 # The pipeline's packages pin versions that differ from Airflow's constraints, so they
 # keep their own virtualenv, at the path the DAG calls (as in the Airflow image).

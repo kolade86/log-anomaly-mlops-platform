@@ -434,3 +434,106 @@ def test_the_train_stage_depends_on_exactly_the_model_code_packaging_and_trainin
     code = {d for d in deps["deps"] if d.startswith("src/")}
     expected = {f"src/log_anomaly/{e}" for e in MODEL_CODE_FILES if e != "__init__.py"}
     assert code == expected | {"src/log_anomaly/packaging.py", "src/log_anomaly/training"}
+
+
+# EKS: S3 through Pod Identity, the DVC remote at the account's bucket
+
+
+def test_env_without_keys_sets_region_only(tmp_path):
+    s = Settings("unused", tmp_path, Path(sys.executable).parent, "http://mlflow.invalid:5000",
+                 None, None, None, region="us-west-2", dvc_url="s3://acct-dvc")  # fmt: skip
+    env = s.env()
+    assert env["AWS_DEFAULT_REGION"] == "us-west-2"
+    assert "AWS_ACCESS_KEY_ID" not in env and "AWS_SECRET_ACCESS_KEY" not in env
+
+
+def test_env_with_keys_passes_them(tmp_path):
+    env = settings(tmp_path).env()
+    assert env["AWS_ACCESS_KEY_ID"] == "key" and env["AWS_SECRET_ACCESS_KEY"] == "secret"
+
+
+def test_checkout_on_eks_makes_the_bucket_the_default_remote(tmp_path, repo):
+    origin, sha = repo
+    s = Settings(origin.as_uri(), tmp_path / "workspaces", Path(sys.executable).parent,
+                 "http://mlflow.invalid:5000", None, None, None, region="us-west-2",
+                 dvc_url="s3://acct-dvc")  # fmt: skip
+    branch = subprocess.run(
+        ["git", "branch", "--show-current"], cwd=origin, capture_output=True, text=True
+    ).stdout.strip()
+    with pipeline.workspace(s, branch, "t") as ws:
+        assert ws.sha == sha
+        local = (ws.root / ".dvc" / "config.local").read_text()
+    assert "remote = eks" in local
+    assert "url = s3://acct-dvc" in local and "region = us-west-2" in local
+    assert "endpointurl" not in local
+
+
+# force_all: every stage runs (a new account)
+
+
+def test_forced_by():
+    assert pipeline.forced_by("split", force_train=False, force_all=False) is None
+    assert pipeline.forced_by("train", force_train=True, force_all=False) == "force_train"
+    assert pipeline.forced_by("split", force_train=True, force_all=False) is None
+    for stage in pipeline.STAGES:
+        assert pipeline.forced_by(stage, force_train=False, force_all=True) == "force_all"
+
+
+def test_force_all_gets_its_own_key_and_leaves_earlier_keys_alone():
+    plain = pipeline_key(SHA, b"raw", b"params", False)
+    assert pipeline_key(SHA, b"raw", b"params", False, force_all=False) == plain
+    assert pipeline_key(SHA, b"raw", b"params", False, force_all=True) != plain
+    assert pipeline_key(SHA, b"raw", b"params", True, force_all=True) != pipeline_key(
+        SHA, b"raw", b"params", True
+    )
+
+
+def test_resolve_ref_carries_force_all(tmp_path, repo):
+    origin, sha = repo
+    s = settings(tmp_path, origin.as_uri())
+    branch = subprocess.run(
+        ["git", "branch", "--show-current"], cwd=origin, capture_output=True, text=True
+    ).stdout.strip()
+    resolved = pipeline.resolve_ref(s, branch, force_train=False, force_all=True)
+    assert resolved["force_all"] is True
+    assert resolved["key"] == pipeline_key(
+        sha, (origin / "data/raw.dvc").read_bytes(), (origin / "params.yaml").read_bytes(),
+        False, force_all=True,
+    )  # fmt: skip
+
+
+def test_run_stage_forced_runs_without_asking_dvc(tmp_path, monkeypatch):
+    """A forced stage never calls decide(); it pulls, runs with --force and pushes."""
+    calls = []
+
+    class FakeWs:
+        root = tmp_path
+
+        def write_lock(self, lock):
+            pass
+
+        def read(self, path):
+            return b"stages:\n  split:\n    cmd: x\n    deps: [data/raw]\n    outs: [data/splits]\n"
+
+        def dvc(self, *args, **kwargs):
+            calls.append(args)
+            return "Running stage 'split'"
+
+        def lock(self):
+            return "lock"
+
+    from contextlib import contextmanager
+
+    @contextmanager
+    def fake_workspace(*a, **k):
+        yield FakeWs()
+
+    monkeypatch.setattr(pipeline, "workspace", fake_workspace)
+    monkeypatch.setattr(pipeline, "decide", lambda ws, stage: pytest.fail("decide() called"))
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "raw.dvc").write_text("outs: []\n")
+    result = pipeline.run_stage(settings(tmp_path), SHA, "split", "lock", force="force_all")
+    assert result["status"] == "ran"
+    assert ("pull", "data/raw") in calls
+    assert any(c[:4] == ("repro", "--single-item", "split", "--force") for c in calls)
+    assert ("push", "split") in calls

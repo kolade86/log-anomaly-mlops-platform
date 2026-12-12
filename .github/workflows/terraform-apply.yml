@@ -1,0 +1,208 @@
+name: terraform-apply
+
+# Manual only. Applies or destroys the sandbox environment, behind the "terraform-apply"
+# environment (a required reviewer approves each run) and a typed confirmation.
+#
+# apply, in two phases:
+#   1. the AWS layer (network, EKS, RDS, S3, ECR, IAM, Secrets Manager): install_argocd=false;
+#   2. only if every image is in ECR at the tag: Argo CD and the root Application, then a
+#      wait (informational) for the Applications to be Synced and Healthy.
+#   Once Argo CD is in the state, phase 1 is skipped and phase 2 applies everything (an
+#   apply that leaves Argo CD out would uninstall it).
+#   On a new account phase 2 is skipped (the ECR repositories have only just been created):
+#   run the images workflow, then this workflow again.
+# destroy: deletes the root Application and waits for Argo CD to remove what it installed
+#   (load balancers, if any, and pods using the RDS), then `terraform destroy`, then lists
+#   anything still tagged project=log-anomaly and the running instances.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: apply or destroy
+        type: choice
+        options: [apply, destroy]
+        required: true
+      confirm:
+        description: Type the action again to confirm
+        type: string
+        required: true
+      target_revision:
+        description: The Git revision Argo CD syncs (apply only)
+        type: string
+        default: main
+
+permissions: {}
+
+concurrency:
+  group: terraform-sandbox
+  cancel-in-progress: false
+
+jobs:
+  terraform:
+    name: ${{ inputs.action }} (sandbox)
+    if: vars.SANDBOX_ACTIVE == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: terraform-apply
+    permissions:
+      contents: read
+      id-token: write  # OIDC token for the AWS role
+    env:
+      ACTION: ${{ inputs.action }}
+      AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      APP_ROLE_MODE: ${{ vars.APP_ROLE_MODE }}
+      EKS_ADMIN_ARNS: ${{ vars.EKS_ADMIN_ARNS }}
+      EKS_PUBLIC_ACCESS_CIDRS: ${{ vars.EKS_PUBLIC_ACCESS_CIDRS }}
+      TF_IN_AUTOMATION: "1"
+
+    steps:
+      - name: Check the confirmation
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [ "$CONFIRM" != "$ACTION" ]; then
+            echo "::error::confirmation \"$CONFIRM\" doesn't match the action \"$ACTION\""
+            exit 1
+          fi
+
+      - name: "Checkout (full history: the image tag is computed from it)"
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e  # v4
+        with:
+          terraform_version: 1.16.0
+          terraform_wrapper: false
+
+      - name: AWS credentials (OIDC, github-terraform role)
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e  # v6
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/log-anomaly-github-terraform
+          role-session-name: terraform-${{ inputs.action }}-${{ github.run_id }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-duration-seconds: 7200
+
+      - name: Backend and variables
+        env:
+          TARGET_REVISION: ${{ inputs.target_revision }}
+        run: scripts/ci/tf_env.sh "$TARGET_REVISION"
+
+      # ---- apply ----------------------------------------------------------------------
+      # Is Argo CD already installed (in the state)? Then phase 1 must not plan it away.
+      - name: Where are we?
+        id: state
+        if: inputs.action == 'apply'
+        working-directory: terraform/environments/sandbox
+        run: |
+          if grep -q '^module\.argocd\[' <<<"$(terraform state list 2>/dev/null)"; then
+            echo "argocd=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "argocd=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Phase 1, the AWS layer
+        if: inputs.action == 'apply' && steps.state.outputs.argocd == 'false'
+        working-directory: terraform/environments/sandbox
+        run: |
+          start=$SECONDS
+          terraform apply -input=false -auto-approve -lock-timeout=5m -var install_argocd=false
+          echo "Phase 1 (AWS layer): $(( (SECONDS - start) / 60 )) min" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Are the images in ECR?
+        id: images
+        if: inputs.action == 'apply'
+        env:
+          ARGOCD_INSTALLED: ${{ steps.state.outputs.argocd }}
+        run: |
+          if scripts/ci/images_present.sh "$IMAGE_TAG"; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          elif [ "$ARGOCD_INSTALLED" = true ]; then
+            # Argo CD runs already: applying would point it at images that don't exist
+            echo "::error::images missing in ECR at $IMAGE_TAG: run the images workflow first"
+            exit 1
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "**Phase 2 skipped:** the images aren't in ECR at \`$IMAGE_TAG\` yet."
+              echo "Run the **images** workflow (manually, on main), then this workflow again."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Phase 2, Argo CD and the root Application (everything, once Argo CD exists)
+        if: inputs.action == 'apply' && steps.images.outputs.present == 'true'
+        working-directory: terraform/environments/sandbox
+        run: |
+          start=$SECONDS
+          terraform apply -input=false -auto-approve -lock-timeout=5m
+          echo "Phase 2 (all, Argo CD included): $(( (SECONDS - start) / 60 )) min" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Wait for the Applications (informational, 30 min at most)
+        if: inputs.action == 'apply' && steps.images.outputs.present == 'true'
+        run: |
+          aws eks update-kubeconfig --name log-anomaly --region "$AWS_REGION" >/dev/null
+          start=$SECONDS
+          while [ $((SECONDS - start)) -lt 1800 ]; do
+            apps=$(kubectl -n argocd get applications.argoproj.io --no-headers \
+              -o custom-columns=NAME:.metadata.name,SYNC:.status.sync.status,HEALTH:.status.health.status 2>/dev/null || true)
+            if [ -n "$apps" ] && ! grep -qv 'Synced *Healthy$' <<<"$apps"; then break; fi
+            sleep 30
+          done
+          {
+            echo "### Applications after $(( (SECONDS - start) / 60 )) min"
+            echo '```'
+            echo "${apps:-none}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # ---- destroy --------------------------------------------------------------------
+      - name: Delete the root Application, wait for Argo CD to remove its apps
+        if: inputs.action == 'destroy' && env.CLUSTER_EXISTS == 'true'
+        run: |
+          aws eks update-kubeconfig --name log-anomaly --region "$AWS_REGION" >/dev/null
+          if kubectl -n argocd get applications.argoproj.io root >/dev/null 2>&1; then
+            kubectl -n argocd delete applications.argoproj.io root --wait=false
+            start=$SECONDS
+            until [ -z "$(kubectl -n argocd get applications.argoproj.io --no-headers 2>/dev/null)" ]; do
+              if [ $((SECONDS - start)) -gt 900 ]; then
+                echo "::warning::Applications still present after 15 min; destroying anyway"
+                kubectl -n argocd get applications.argoproj.io || true
+                break
+              fi
+              sleep 15
+            done
+            echo "root Application removed in $(( SECONDS - start )) s" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "no root Application"
+          fi
+
+      - name: terraform destroy
+        if: inputs.action == 'destroy'
+        working-directory: terraform/environments/sandbox
+        run: |
+          start=$SECONDS
+          terraform destroy -input=false -auto-approve -lock-timeout=5m
+          echo "terraform destroy: $(( (SECONDS - start) / 60 )) min" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Anything left?
+        if: inputs.action == 'destroy'
+        run: |
+          left=$(aws resourcegroupstaggingapi get-resources --tag-filters Key=project,Values=log-anomaly \
+            --query 'ResourceTagMappingList[].ResourceARN' --output text | tr '\t' '\n' \
+            | grep -v ':s3:::log-anomaly-[0-9]*-tfstate$' | grep -v ':role/log-anomaly-github-' \
+            | grep -v ':oidc-provider/' | sed -E 's/[0-9]{12}/<account-id>/g' || true)
+          running=$(aws ec2 describe-instances \
+            --filters Name=instance-state-name,Values=pending,running,stopping,stopped \
+            --query 'length(Reservations[].Instances[])')
+          {
+            echo "### After destroy"
+            echo "Instances (any state but terminated): $running"
+            echo "Tagged resources left (state bucket and github-oidc excluded; the tagging API lags a few minutes):"
+            echo '```'
+            echo "${left:-none}"
+            echo '```'
+            echo "The state bucket and the GitHub OIDC roles stay: \`scripts/eks_down.sh\` removes them locally."
+          } >> "$GITHUB_STEP_SUMMARY"

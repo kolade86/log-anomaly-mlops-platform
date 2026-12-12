@@ -12,6 +12,7 @@ spec:
       labels: {app.kubernetes.io/name: mlflow, app.kubernetes.io/part-of: log-anomaly}
     spec:
       enableServiceLinks: false
+      serviceAccountName: mlflow
       automountServiceAccountToken: false
       priorityClassName: {{ .Values.priorityClassName }}
       securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
@@ -40,10 +41,14 @@ spec:
               value: /tmp
             - name: MLFLOW_SERVER_ENABLE_JOB_EXECUTION
               value: {{ .Values.jobExecution | quote }}
+            {{- with .Values.s3EndpointUrl }}
             - name: MLFLOW_S3_ENDPOINT_URL
-              value: {{ .Values.s3EndpointUrl }}
+              value: {{ . }}
+            {{- end }}
             - name: AWS_DEFAULT_REGION
-              value: us-east-1  # required by boto3; on kind nothing talks to AWS
+              value: {{ .Values.region | quote }}
+            - name: AWS_REGION
+              value: {{ .Values.region | quote }}
           envFrom:
             - secretRef: {name: {{ .Values.secretName }}}
           ports:

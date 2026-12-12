@@ -42,6 +42,7 @@ import yaml
 STAGES = ("split", "parse", "features", "train")
 LOCK = "dvc.lock"
 DVC_REMOTE = "objectstore"
+DVC_REMOTE_EKS = "eks"  # added locally in each clone when Settings.dvc_url is set
 # printed by log_anomaly.training.train when it logs to MLflow
 RUN_ID_RE = re.compile(r"MLflow run ([0-9a-f]{32}) in experiment")
 # pipeline outcomes that mean "this key is done": check_already_done skips them
@@ -66,9 +67,14 @@ class Settings:
     workspace_root: Path
     venv_bin: Path  # the pipeline virtualenv's bin/ (python, dvc)
     mlflow_uri: str
-    s3_endpoint: str
-    s3_access_key: str
-    s3_secret_key: str
+    # The object store. Compose and kind: SeaweedFS at an endpoint, with keys. EKS: S3
+    # itself, credentials from EKS Pod Identity (no endpoint, no keys), and the DVC
+    # remote at the account's bucket (dvc_url).
+    s3_endpoint: str | None
+    s3_access_key: str | None
+    s3_secret_key: str | None
+    region: str = "us-east-1"
+    dvc_url: str | None = None  # e.g. s3://<bucket>; None: the committed remote
 
     def env(self, src: Path | None = None) -> dict[str, str]:
         """The environment for pipeline commands. `src` goes first on PYTHONPATH."""
@@ -76,14 +82,15 @@ class Settings:
         env.update(
             PATH=f"{self.venv_bin}{os.pathsep}{env.get('PATH', '')}",
             MLFLOW_TRACKING_URI=self.mlflow_uri,
-            AWS_ACCESS_KEY_ID=self.s3_access_key,
-            AWS_SECRET_ACCESS_KEY=self.s3_secret_key,
-            AWS_DEFAULT_REGION="us-east-1",  # required by boto3; nothing here talks to AWS
+            AWS_DEFAULT_REGION=self.region,  # boto3 needs one, even for SeaweedFS
             MLFLOW_ENABLE_ARTIFACTS_PROGRESS_BAR="false",
             MLFLOW_DISABLE_AGENT_HINT="1",
             GIT_TERMINAL_PROMPT="0",
             PYTHONDONTWRITEBYTECODE="1",
         )
+        if self.s3_access_key and self.s3_secret_key:
+            env.update(AWS_ACCESS_KEY_ID=self.s3_access_key,
+                       AWS_SECRET_ACCESS_KEY=self.s3_secret_key)  # fmt: skip
         env.pop("PYTHONPATH", None)
         if src is not None:
             env["PYTHONPATH"] = str(src)
@@ -93,17 +100,38 @@ class Settings:
 # --- pure helpers -----------------------------------------------------------
 
 
-def pipeline_key(git_sha: str, raw_dvc: bytes, params: bytes, force_train: bool) -> str:
-    """The idempotency key: one per commit, data version, parameters and force flag."""
+def pipeline_key(
+    git_sha: str, raw_dvc: bytes, params: bytes, force_train: bool, force_all: bool = False
+) -> str:
+    """The idempotency key: one per commit, data version, parameters and force flags.
+
+    force_all only adds to the key when set, so earlier keys stay what they were.
+    """
     h = hashlib.sha256()
-    for part in (
+    parts = [
         git_sha.encode(),
         hashlib.sha256(raw_dvc).hexdigest().encode(),
         hashlib.sha256(params).hexdigest().encode(),
         b"force_train=1" if force_train else b"force_train=0",
-    ):
+    ]
+    if force_all:
+        parts.append(b"force_all=1")
+    for part in parts:
         h.update(part + b"\0")
     return h.hexdigest()[:16]
+
+
+def forced_by(stage: str, force_train: bool, force_all: bool) -> str | None:
+    """Why a stage runs whatever DVC says, or None (DVC decides).
+
+    force_all: every stage (a new account, where the outputs dvc.lock names were never
+    made there); force_train: the train stage only.
+    """
+    if force_all:
+        return "force_all"
+    if force_train and stage == "train":
+        return "force_train"
+    return None
 
 
 def data_version(raw_dvc: bytes) -> str:
@@ -293,8 +321,15 @@ class Workspace:
         self.sha = self.run(["git", "rev-parse", "HEAD"])[1].strip()
         # where the object store is from inside the platform (the committed config
         # points at localhost); credentials come from the environment, never a file
-        endpoint = self.settings.s3_endpoint
-        self.dvc("remote", "modify", "--local", DVC_REMOTE, "endpointurl", endpoint)
+        if self.settings.dvc_url:  # EKS: the account's bucket, a local default remote
+            self.dvc("remote", "add", "--local", "--force", "--default", DVC_REMOTE_EKS,
+                     self.settings.dvc_url)  # fmt: skip
+            self.dvc("remote", "modify", "--local", DVC_REMOTE_EKS, "region", self.settings.region)
+        if self.settings.s3_endpoint:
+            remote = DVC_REMOTE_EKS if self.settings.dvc_url else DVC_REMOTE
+            self.dvc(
+                "remote", "modify", "--local", remote, "endpointurl", self.settings.s3_endpoint
+            )
         return self.sha
 
     def dvc(self, *args: str, code: bool = False, extra_env: dict | None = None) -> str:
@@ -343,7 +378,9 @@ def remove_tree(root: Path) -> None:
 # --- the steps the DAG calls --------------------------------------------------
 
 
-def resolve_ref(settings: Settings, git_ref: str, force_train: bool) -> dict:
+def resolve_ref(
+    settings: Settings, git_ref: str, force_train: bool, force_all: bool = False
+) -> dict:
     """Clone the ref, pin it to a commit SHA, and compute the idempotency key."""
     with workspace(settings, git_ref, "resolve") as ws:
         raw_dvc, params = ws.read("data/raw.dvc"), ws.read("params.yaml")
@@ -351,7 +388,8 @@ def resolve_ref(settings: Settings, git_ref: str, force_train: bool) -> dict:
             "git_ref": git_ref,
             "git_sha": ws.sha,
             "force_train": force_train,
-            "key": pipeline_key(ws.sha, raw_dvc, params, force_train),
+            "force_all": force_all,
+            "key": pipeline_key(ws.sha, raw_dvc, params, force_train, force_all),
             "data_version": data_version(raw_dvc),
             "lock": ws.lock(),
         }
@@ -362,11 +400,12 @@ def run_stage(
     git_sha: str,
     stage: str,
     lock: str,
-    force: bool = False,
+    force: str | None = None,
     run_tags: dict | None = None,
 ):
     """One DVC stage in a fresh clone: decide, pull its inputs, run, push its outputs.
 
+    `force` (forced_by): why the stage runs whatever DVC says; None lets DVC decide.
     `run_tags` (pipeline_key, airflow_dag_run_id, git_ref) reach train.py through
     RUN_TAGS_ENV, so the MLflow run carries them from the moment it is created.
     """
@@ -374,7 +413,7 @@ def run_stage(
     with workspace(settings, git_sha, stage) as ws:
         ws.write_lock(lock)
         flags = ["--force"] if force else []
-        reasons = ["force_train"] if force else decide(ws, stage)
+        reasons = [force] if force else decide(ws, stage)
         result = {"stage": stage, "status": "skipped", "run_id": None, "lock": lock}
         if not reasons:
             print(f"stage {stage}: up to date, skipped (nothing downloaded)")

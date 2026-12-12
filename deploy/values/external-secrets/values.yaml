@@ -1,0 +1,30 @@
+# External Secrets Operator (chart external-secrets 2.15.0), EKS only: it copies the
+# platform's secrets from AWS Secrets Manager (the single source; Terraform creates them)
+# into Kubernetes Secrets, through the ExternalSecrets in deploy/charts/platform-base.
+# It authenticates with EKS Pod Identity: the external-secrets service account gets the
+# log-anomaly-eso role (Terraform), which may read only this project's secrets. The
+# ClusterSecretStore has no `auth` block, so the controller uses the AWS SDK's default
+# credential chain (https://external-secrets.io/latest/provider/aws-access/, "EKS Pod
+# Identity Setup").
+# Lean: the controller only; no validating webhook or its certificate controller (the
+# resources are checked in CI instead), no conversion webhook (only external-secrets.io/v1).
+
+installCRDs: true
+crds:
+  conversion:
+    enabled: false
+image:
+  tag: v2.15.0@sha256:6888f243e5f8f7592c6d7fae2a5547c9e33531441b47b53807b9093b25a00e31
+serviceAccount:
+  create: true
+  name: external-secrets  # EKS Pod Identity maps this name (terraform/environments/sandbox)
+webhook:
+  create: false
+certController:
+  create: false
+# no priority class: ESO syncs (wave -4) before platform-base creates them (wave -3)
+nodeSelector:
+  pool: platform
+resources:
+  requests: {cpu: 20m, memory: 96Mi}
+  limits: {cpu: 500m, memory: 256Mi}
