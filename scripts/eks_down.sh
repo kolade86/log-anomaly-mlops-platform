@@ -63,5 +63,5 @@ fi
 n=$(aws ec2 describe-instances --filters Name=instance-state-name,Values=pending,running,stopping,stopped \
   --query 'length(Reservations[].Instances[])' --output text)
 echo "instances (pending, running, stopping or stopped): $n"
-echo "set the repository variable SANDBOX_ACTIVE to false"
+echo "delete the repository variable AWS_ACCOUNT_ID (the AWS jobs then skip)"
 step "done (the state bucket stays: docs/runbook-eks.md, \"Delete the state bucket\")"

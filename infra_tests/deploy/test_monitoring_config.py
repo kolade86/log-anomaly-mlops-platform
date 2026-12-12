@@ -5,11 +5,12 @@ check-config in their own images.)"""
 
 import json
 import re
+from pathlib import Path
 
 import pytest
 import yaml
 
-from conftest import ROOT
+ROOT = Path(__file__).resolve().parents[2]
 
 MON = ROOT / "monitoring"
 DASHBOARDS = sorted((MON / "grafana" / "dashboards").glob("*.json"))

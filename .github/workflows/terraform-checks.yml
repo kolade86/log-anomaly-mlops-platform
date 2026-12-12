@@ -2,12 +2,13 @@ name: terraform-checks
 
 # Offline checks of the Terraform root (terraform/environments/dev) and its modules:
 # fmt, validate, terraform test (the sandbox's limits and the OIDC trust, with mocked
-# providers) and tflint. No AWS credentials.
+# providers), tflint, and the Terraform checks in infra_tests/terraform. No AWS credentials.
 on:
   pull_request:
     branches: [main]
     paths:
       - terraform/**
+      - infra_tests/terraform/**
       - .github/workflows/terraform-checks.yml
 
 permissions: {}
@@ -70,3 +71,26 @@ jobs:
           docker run --rm -e GITHUB_TOKEN -v "$PWD/terraform:/data" -w /data --entrypoint sh \
             ghcr.io/terraform-linters/tflint:v0.66.0@sha256:65b9944a9274c4989492c1d79998c2801664bf8a55fddb4bd3a9e6d73a006ddc \
             -c 'tflint --init --config /data/.tflint.hcl && tflint --recursive --config /data/.tflint.hcl'
+
+  config-tests:
+    name: infra_tests/terraform
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6
+        with:
+          python-version: '3.12'
+
+      - name: pytest infra_tests/terraform
+        run: |
+          pip install -q pytest==9.2.0 pyyaml==6.0.4
+          pytest -q infra_tests/terraform

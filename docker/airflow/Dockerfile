@@ -6,7 +6,7 @@
 #
 # AIRFLOW_VERSION is the only place the Airflow version is set: both images are built
 # from it, so the task pods can't drift from the scheduler. The kind values'
-# airflowVersion must equal it (tests/test_kind_config.py checks).
+# airflowVersion must equal it (infra_tests/deploy/test_kind_config.py checks).
 ARG AIRFLOW_VERSION=3.4.0
 ARG PYTHON_VERSION=3.12
 ARG PYTHON_IMAGE=python:3.12.16-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
