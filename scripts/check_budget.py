@@ -191,12 +191,25 @@ def target_pool(spec: dict) -> str:
 # --- rendered mode ------------------------------------------------------------------
 
 
+class _Loader(yaml.SafeLoader):
+    """SafeLoader that reads a bare `=` (an enum value in some CRDs) as the string "=",
+    as Kubernetes does, not as YAML 1.1's obsolete `value` tag."""
+
+
+_Loader.add_constructor(
+    "tag:yaml.org,2002:value", lambda loader, node: loader.construct_scalar(node)
+)
+
+
 def helm_template(args: list[str]) -> list[dict]:
-    cmd = ["helm", "template", *args, "--kube-version", KUBE_VERSION]
+    # --include-crds: charts' crds/ folders too, as Argo CD applies them
+    cmd = ["helm", "template", *args, "--include-crds", "--kube-version", KUBE_VERSION]
     for api in API_VERSIONS:
         cmd += ["--api-versions", api]
-    out = subprocess.run(cmd, check=True, capture_output=True, text=True, cwd=ROOT).stdout
-    return [d for d in yaml.safe_load_all(out) if isinstance(d, dict)]
+    out = subprocess.run(
+        cmd, check=True, capture_output=True, text=True, encoding="utf-8", cwd=ROOT
+    ).stdout
+    return [d for d in yaml.load_all(out, Loader=_Loader) if isinstance(d, dict)]
 
 
 def render_apps(env: str) -> list[tuple[str, list[dict]]]:

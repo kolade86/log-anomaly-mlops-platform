@@ -31,10 +31,13 @@
 {{- $apps = dict "imageRegistry" (printf "%s/" $reg) "imageTag" $tag "region" $region
       "captureBucket" $f.buckets.capture "dvcBucket" $f.buckets.dvc }}
 {{- end }}
+{{- /* Apps that install CRDs sync server-side: large CRDs exceed client-side apply's
+     256 KiB last-applied annotation (infra_tests/deploy/test_argocd_sync.py) */}}
+{{- $crds := list "ServerSideApply=true" }}
 {{- if $f }}
 # wave -4 (EKS): External Secrets Operator, before anything that reads a Secret
 {{ include "app.chart" (dict "root" . "name" "external-secrets" "wave" -4 "namespace" "external-secrets"
-     "chart" $c.externalSecrets) }}
+     "chart" $c.externalSecrets "syncOptions" $crds) }}
 ---
 {{- end }}
 # wave -3: what everything else needs (external services, priority classes, databases)
@@ -49,11 +52,10 @@
 ---
 {{- end }}
 {{ include "app.chart" (dict "root" . "name" "argo-rollouts" "wave" -2 "namespace" "argo-rollouts"
-     "chart" $c.argoRollouts) }}
+     "chart" $c.argoRollouts "syncOptions" $crds) }}
 ---
 {{ include "app.chart" (dict "root" . "name" "kube-prometheus-stack" "wave" -2 "namespace" "monitoring"
-     "chart" $c.kubePrometheusStack
-     "syncOptions" (list "ServerSideApply=true")) }}
+     "chart" $c.kubePrometheusStack "syncOptions" $crds) }}
 ---
 # wave -1: the tracking server and registry
 {{ include "app.local" (dict "root" . "name" "mlflow" "wave" -1 "namespace" "mlflow"
