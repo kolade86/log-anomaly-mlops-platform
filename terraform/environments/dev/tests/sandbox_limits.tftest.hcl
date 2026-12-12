@@ -46,10 +46,17 @@ mock_provider "aws" {
 
 mock_provider "helm" {}
 
+# every input the root takes, so a local terraform.tfvars (which terraform test also
+# reads) can't change the outcome
 variables {
   install_argocd           = false
   github                   = { owner = "o", owner_id = "11", repository = "r", repo_id = "22" }
-  eks_admin_principal_arns = ["arn:aws:iam::123456789012:user/example"]
+  eks_admin_principal_arns = []
+  app_role_mode            = "shared"
+  region                   = "us-east-1"
+  repo_url                 = ""
+  target_revision          = "main"
+  image_tag                = ""
 }
 
 run "defaults_are_within_the_sandbox" {
@@ -149,10 +156,21 @@ run "argocd_install_plans" {
   }
 }
 
-run "refuses_no_admin" {
+run "no_admins_listed_makes_the_applier_the_admin" {
   command = plan
-  variables { eks_admin_principal_arns = [] }
-  expect_failures = [var.eks_admin_principal_arns]
+  assert {
+    condition     = length(output.applied_inputs.eks_admin_principal_arns) == 1 && output.applied_inputs.eks_admin_principal_arns[0] == "arn:aws:iam::123456789012:user/example"
+    error_message = "With eks_admin_principal_arns empty, the identity running the apply is the admin."
+  }
+}
+
+run "listed_admins_replace_the_default" {
+  command = plan
+  variables { eks_admin_principal_arns = ["arn:aws:iam::123456789012:role/team", "arn:aws:iam::123456789012:user/example"] }
+  assert {
+    condition     = length(output.applied_inputs.eks_admin_principal_arns) == 2
+    error_message = "The listed admins are used as given."
+  }
 }
 
 run "refuses_a_session_arn_as_admin" {

@@ -79,7 +79,7 @@ output "applied_inputs" {
     region                   = var.region
     github                   = var.github
     app_role_mode            = var.app_role_mode
-    eks_admin_principal_arns = var.eks_admin_principal_arns
+    eks_admin_principal_arns = local.eks_admins # resolved: the plan runs as another identity
     eks_public_access_cidrs  = var.eks_public_access_cidrs
     install_argocd           = var.install_argocd
     repo_url                 = var.repo_url

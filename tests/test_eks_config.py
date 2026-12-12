@@ -137,9 +137,23 @@ def test_one_terraform_root_applied_locally():
     default = re.search(r'variable "install_argocd" \{.*?default\s*=\s*(\w+)', variables, re.S)
     assert default.group(1) == "false"  # the first apply leaves Argo CD out
     example = (DEV / "terraform.tfvars.example").read_text()
-    for name in ("app_role_mode", "eks_admin_principal_arns", "github", "install_argocd",
-                 "repo_url", "image_tag"):  # fmt: skip
+    for name in ("app_role_mode", "github", "install_argocd", "repo_url", "image_tag"):
         assert re.search(rf"^{name}\s*=", example, re.M), name
+
+
+def test_no_terraform_input_names_the_account():
+    # the account comes from the credentials at apply time (data sources), never an input
+    example = (DEV / "terraform.tfvars.example").read_text()
+    settings = [line for line in example.splitlines() if line and not line.startswith("#")]
+    assert not [line for line in settings if "account" in line or "arn:" in line], settings
+    variables = (DEV / "variables.tf").read_text()
+    assert not re.search(r'variable "[a-z_]*account[a-z_]*"', variables)
+    admins = re.search(r'variable "eks_admin_principal_arns" \{.*?\n\}', variables, re.S).group(0)
+    assert "default     = []" in admins  # optional: the applier by default
+    main = (DEV / "main.tf").read_text()
+    assert "data.aws_iam_session_context.current.issuer_arn" in main
+    for module in TF.glob("modules/*/variables.tf"):
+        assert not re.search(r'variable "[a-z_]*account[a-z_]*"', module.read_text()), module
 
 
 def test_workflows_pin_actions_and_scope_permissions():

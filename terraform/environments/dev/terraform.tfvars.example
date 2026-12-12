@@ -1,14 +1,13 @@
 # Copy to terraform.tfvars (gitignored) and fill in. You apply this root locally
-# (docs/runbook-eks.md); nothing here is computed by a workflow. Placeholders only in
-# this file.
+# (docs/runbook-eks.md); nothing here is computed by a workflow, and nothing names the
+# account: it comes from your credentials when you apply. Placeholders only in this file.
 
 region        = "us-east-1" # or us-west-2: the sandbox allows these two only
 app_role_mode = "shared"    # per_app needs 9 roles of the sandbox's 10 (docs/sandbox-tradeoffs.md)
 
-# You, as cluster admin: the identity you apply with, as a role or user ARN (for an
-# assumed role: arn:aws:iam::<account-id>:role/<role-name>, not the session's sts ARN).
-# scripts/eks_up.sh prints yours.
-eks_admin_principal_arns = ["arn:aws:iam::<account-id>:role/<your-role>"]
+# Cluster admin: by default whoever runs the apply (you). To add others, list role or user
+# ARNs here, yourself included:
+# eks_admin_principal_arns = ["arn:aws:iam::<account-id>:role/<role-name>"]
 
 # This repository: GitHub's OIDC trust is scoped to it, by numeric IDs.
 # The IDs: https://api.github.com/repos/<owner>/<repo> (owner.id and id).
