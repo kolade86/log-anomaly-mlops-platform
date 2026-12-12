@@ -29,8 +29,9 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
-[ -f compose.yaml ] && grep -q '^name = "log-anomaly"' pyproject.toml \
-  || { echo "refusing: $ROOT is not the log-anomaly repo" >&2; exit 1; }
+if ! { [ -f compose.yaml ] && grep -q '^name = "log-anomaly"' pyproject.toml; }; then
+  echo "refusing: $ROOT is not the log-anomaly repo" >&2; exit 1
+fi
 
 MODE=default
 case "${1:-}" in
@@ -148,7 +149,7 @@ if [ "$MODE" = all ]; then
       AIRFLOW_FERNET_KEY=unused AIRFLOW_API_SECRET_KEY=unused AIRFLOW_JWT_SECRET=unused \
       PIPELINE_REPO_URL=unused MODEL_VERSION=1 GRAFANA_ADMIN_PASSWORD=unused \
       docker compose --profile compare down -v
-    scripts/kind_down.sh
+    bash scripts/kind_down.sh
     for i in "${IMAGES[@]}" "${OWN_IMAGES[@]}"; do
       docker image rm "$i" >/dev/null 2>&1 && echo "removed image $i" || true
     done

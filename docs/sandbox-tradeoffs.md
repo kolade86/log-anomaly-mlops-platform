@@ -1,0 +1,64 @@
+# Sandbox trade-offs
+
+The platform targets production practice. It runs in a Pluralsight Cloud sandbox, which
+limits what may be created (the published list, read 12 Dec 2026: EC2 t2/t3/t3a/t4g micro
+to medium and m4/m5 medium/large, at most 9 instances; RDS t3/t4g micro to medium, at most
+50 GB; EKS standard support only; at most 10 IAM roles; us-east-1 and us-west-2; no
+PrivateLink; NAT gateways, Elastic IPs and EBS not on the list), and an account lasts one
+session. Every place where that forces a departure is listed here: what we do, why, and
+what production would do. Terraform's `validation` blocks enforce the limits, and
+`terraform test` checks them offline.
+
+## Network
+
+| Topic | What we do | Why | Production |
+|---|---|---|---|
+| Node subnets | Nodes in **public subnets** with public IPv4 addresses, behind security groups; only RDS is in private subnets (no internet route) | No NAT gateway (not on the list), and nodes must reach ECR, EKS and S3 | Nodes in private subnets, egress through NAT gateways (one per AZ) or an egress firewall |
+| AWS endpoints | One **S3 gateway endpoint** (free); ECR, STS, Secrets Manager and EKS reached over the internet | No PrivateLink, so no interface endpoints | Interface endpoints for ECR, STS, Secrets Manager, EKS, CloudWatch; traffic never leaves the VPC |
+| EKS API endpoint | **Public, open to `0.0.0.0/0` by default** (`eks_public_access_cidrs`), private endpoint on as well; authentication still required (IAM + access entries) | GitHub-hosted runners have no fixed IPs, and they must reach the API to install Argo CD | Private endpoint only; Terraform's in-cluster step runs from self-hosted runners in the VPC (or through a bastion/VPN); or the public endpoint limited to known CIDRs |
+| Availability zones | 2 AZs | Enough for EKS and RDS subnet groups; nodes are few | 3 AZs |
+| Ingress | No load balancer: UIs through `kubectl port-forward` | The ALB controller comes in stage 12 | ALB (or NLB) with TLS, WAF and SSO in front of the UIs |
+| Flow logs | None | Cost and the account's short life | VPC flow logs to S3 or CloudWatch |
+
+## Compute
+
+| Topic | What we do | Why | Production |
+|---|---|---|---|
+| Node size and count | 4 × t3.medium (platform) + 1 × t3.medium (training), On-Demand, fixed size | 9 instances at most, medium at most; no Spot | Larger nodes (m-class), Spot for training, autoscaling (Karpenter or Cluster Autoscaler) |
+| maxPods | 30 per node (prefix delegation on), so allocatable memory stays ~3.2 GiB as rehearsed on kind | EKS's memory reservation grows with maxPods | The default for the instance type, sized by Karpenter |
+| Persistent volumes | **None**: Prometheus on `emptyDir` with 6 h retention, Grafana stateless, Airflow logs in S3 | The EBS CSI driver isn't on the list | EBS (gp3) volumes for Prometheus, or remote-write to a managed store (Amazon Managed Prometheus, Thanos/Mimir) |
+| EKS version | 1.37, `upgrade_policy = STANDARD` | Extended support isn't on the list | Pinned the same way; extended support only as a deliberate, budgeted choice |
+| EKS logging and secret encryption | No control-plane logs; Kubernetes Secrets encrypted with EKS's default (AWS-owned key) | Cost and the account's short life | Control-plane audit logs to CloudWatch; envelope encryption with a customer-managed KMS key |
+
+## Data
+
+| Topic | What we do | Why | Production |
+|---|---|---|---|
+| RDS size | `db.t3.micro`, 20 GB gp3, single-AZ | Micro to medium, 50 GB at most, no provisioned IOPS | A larger class, Multi-AZ, storage autoscaling, Performance Insights |
+| RDS backups and deletion | 1-day backups, no final snapshot, no deletion protection | The account is destroyed every session; nothing to keep ("rebuild, not restore") | 7–35 days of backups, a final snapshot, deletion protection, cross-region copies |
+| Buckets and repositories | `force_destroy` on the S3 buckets, `force_delete` on ECR; noncurrent versions expire after 1 day | Tear-down must leave nothing | No force-destroy; longer version retention; replication for the model artifacts |
+| Encryption keys | AWS-managed keys (SSE-S3, ECR AES256, RDS and Secrets Manager default keys) | Fewer moving parts in a short-lived account | Customer-managed KMS keys with key policies per data class |
+| Secrets recovery | Secrets deleted with **no recovery window** | A new apply in the same account reuses the names at once | A 7–30 day recovery window |
+| State bucket | One per account, created by a script, kept after tear-down | The account (and its bucket) disappears with the sandbox | A long-lived state account or Terraform Cloud, with a DynamoDB-free S3 lock (as here) and strict access |
+
+## Identity and access
+
+| Topic | What we do | Why | Production |
+|---|---|---|---|
+| Pod roles | `app_role_mode`: **`shared`** (one role for MLflow, the pipeline, the API and the monitor, scoped to our 4 buckets) or **`per_app`** (one role each, scoped to its buckets and actions). `scripts/eks_up.sh` counts the account's roles and recommends one | At most 10 IAM roles; whether service-linked roles count isn't stated, so per_app (9 of ours) may not fit next to EKS's, RDS's and Auto Scaling's | `per_app` always: least privilege per workload |
+| The deployer role | `github-terraform` has broad rights on EC2, EKS, RDS and ECR, and IAM rights limited to roles named `log-anomaly-*` and four managed policies | It creates the whole account's layer | A permissions boundary on every role it creates; separate plan (read-only) and apply roles; SCPs on the account |
+| Plan and apply | One role, `github-terraform`, trusted by the `terraform-plan` and `terraform-apply` environments | The 10-role limit | A read-only plan role and an apply role, each trusted by one environment |
+| Cluster admins | The applying role (`github-terraform`) and the people in `EKS_ADMIN_ARNS` get `AmazonEKSClusterAdminPolicy` | One operator | Narrow access policies per team (namespace-scoped), break-glass admin only |
+| ESO's store | One ClusterSecretStore, limited to four namespaces; ESO's role reads only `log-anomaly/*` and the RDS master secret | One role for ESO within the limit | A SecretStore per namespace with its own role (or session tags), so a namespace can only read its own secrets |
+| ESO's admission webhook and cert controller | **Both off**: ESO runs as its controller only | Memory on t3.medium nodes; neither is needed to sync secrets | **Both on**: the webhook refuses invalid ExternalSecrets and SecretStores at apply time, and the cert controller rotates the webhook's TLS certificate |
+
+## Delivery
+
+| Topic | What we do | Why | Production |
+|---|---|---|---|
+| When AWS exists | Workflows that touch AWS skip unless `SANDBOX_ACTIVE` is `true`; `AWS_ACCOUNT_ID` and `AWS_REGION` are set by hand each session | A new account each session | A permanent account per environment, with its IDs in the environment's variables |
+| First trust | `bootstrap-backend.sh` and `terraform/github-oidc` applied locally, once per account | GitHub can't reach an account before the OIDC trust exists | The same, once per account, from an admin pipeline or an account vending process |
+| Image tags | The tag is the last commit that changed an image input; Terraform passes it to Argo CD | Stage 11 moves to digests committed in Git | Images deployed by immutable digest, updated in Git by CI |
+| Trivy gate | Fails on fixable CRITICAL for api and monitor; reports only for mlflow, airflow and pipeline | Those inherit upstream images whose fixes we can't make | A gate on every image, with exceptions recorded and reviewed |
+| Airflow login | Airflow's simple auth manager, one admin user | No identity provider in the sandbox | SSO (OIDC) through the FAB or Keycloak auth manager |
+| Model pin | `api.modelVersion` in Git; no pods until it's set, so a new account's API is down (ApiDown fires) until the first promotion | The registry starts empty in every new account | The registry persists; the pin always names a version that exists |

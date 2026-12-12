@@ -9,7 +9,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 weed_shell() { echo "$1" | docker compose exec -T objectstore weed shell 2>/dev/null; }
-exists() { weed_shell "s3.bucket.list" | grep -Eq "^[[:space:]]*$1([[:space:]]|$)"; }
+exists() { grep -Eq "^[[:space:]]*$1([[:space:]]|$)" <<<"$(weed_shell "s3.bucket.list")"; }
 
 [ "$#" -gt 0 ] || set -- dvc mlflow capture
 for BUCKET in "$@"; do

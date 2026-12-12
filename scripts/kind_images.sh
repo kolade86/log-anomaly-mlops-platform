@@ -15,32 +15,18 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 CLUSTER=log-anomaly
-# name|Dockerfile|build context|node pool|build target (empty: the Dockerfile's last stage)
-IMAGES=(
-  "api|docker/api/Dockerfile|.|platform|"
-  "monitor|docker/monitor/Dockerfile|.|platform|"
-  "mlflow|docker/mlflow/Dockerfile|docker/mlflow|platform|"
-  "airflow|docker/airflow/Dockerfile|.|platform|airflow"
-  "pipeline|docker/airflow/Dockerfile|.|training|pipeline"  # the task pods
-)
-# Everything an image may be built from: the repo, minus folders that never go into one.
-INPUTS=(. ':(exclude)docs' ':(exclude)deploy' ':(exclude)monitoring' ':(exclude)scripts'
-        ':(exclude).github')
+. scripts/lib/images.sh  # IMAGES, INPUTS, inputs_tag, inputs_clean, build_image
 # The values files that name the tag (a line marked "# kind-image-tag").
 PINNED=(deploy/charts/log-anomaly/values-kind.yaml deploy/charts/mlflow/values-kind.yaml
         deploy/values/airflow/kind.yaml)
 
 die() { echo "kind_images: $*" >&2; exit 1; }
 
-inputs_tag() { git log -1 --format=%h --abbrev=12 -- "${INPUTS[@]}"; }
-
-inputs_clean() { [ -z "$(git status --porcelain -- "${INPUTS[@]}")" ]; }
-
 pinned_tag() {
   local tags
   tags=$(sed -n 's/.*"\([0-9a-f]\{7,40\}\)".*# kind-image-tag.*/\1/p' "${PINNED[@]}" | sort -u)
   [ "$(wc -l <<<"$tags")" = 1 ] && [ -n "$tags" ] ||
-    die "the kind values files don't pin one tag: $(echo $tags)"
+    die "the kind values files don't pin one tag: $(tr '\n' ' ' <<<"$tags")"
   echo "$tags"
 }
 
@@ -51,13 +37,7 @@ build() {
     die "the checkout's image inputs are at $(inputs_tag), not $tag: check out the pinned commit"
   for spec in "${IMAGES[@]}"; do
     IFS='|' read -r name file ctx pool target <<<"$spec"
-    if docker image inspect "log-anomaly/$name:$tag" >/dev/null 2>&1; then
-      echo "log-anomaly/$name:$tag: present"
-      continue
-    fi
-    echo "building log-anomaly/$name:$tag"
-    docker build -q -f "$file" ${target:+--target "$target"} --build-arg "GIT_SHA=$tag" \
-      -t "log-anomaly/$name:$tag" "$ctx" >/dev/null
+    build_image "$name" "$file" "$ctx" "$target" "$tag"
   done
 }
 

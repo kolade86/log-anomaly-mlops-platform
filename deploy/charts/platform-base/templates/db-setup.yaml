@@ -1,0 +1,76 @@
+{{- if .Values.dbSetup.enabled }}
+{{- $d := .Values.dbSetup }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-setup
+  namespace: external
+  annotations:
+    # an Argo CD sync hook: it runs on every sync of this app, before the apps of later
+    # waves (MLflow, Airflow) start, and is replaced by the next run
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 6  # RDS may still be coming up
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: db-setup, app.kubernetes.io/part-of: log-anomaly}
+    spec:
+      restartPolicy: Never
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      priorityClassName: log-anomaly-platform
+      nodeSelector: {pool: platform}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70  # postgres, in the alpine image
+        runAsGroup: 70
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: psql
+          image: {{ $d.image }}
+          env:
+            - {name: PGHOST, value: postgres.external}
+            - {name: PGPORT, value: "5432"}
+            - {name: PGDATABASE, value: postgres}
+            - {name: PGSSLMODE, value: require}
+            - {name: PGCONNECT_TIMEOUT, value: "10"}
+            - {name: HOME, value: /tmp}
+            - name: PGUSER
+              valueFrom: {secretKeyRef: {name: rds-master, key: username}}
+            - name: PGPASSWORD
+              valueFrom: {secretKeyRef: {name: rds-master, key: password}}
+            {{- range $d.databases }}
+            - name: {{ upper . }}_PASSWORD
+              valueFrom: {secretKeyRef: {name: db-app-passwords, key: {{ . }}}}
+            {{- end }}
+          command: [sh, -ec]
+          args:
+            - |
+              {{- range $d.databases }}
+              psql -v ON_ERROR_STOP=1 -q -v name={{ . }} -v pw="${{ upper . }}_PASSWORD" <<'SQL'
+              SET client_min_messages TO warning;
+              SELECT format('CREATE ROLE %I LOGIN', :'name')
+                WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'name') \gexec
+              ALTER ROLE :"name" WITH LOGIN PASSWORD :'pw';
+              -- RDS's master user isn't a superuser: to create a database owned by the
+              -- role, it must be able to SET ROLE to it
+              GRANT :"name" TO CURRENT_USER;
+              SELECT format('CREATE DATABASE %I OWNER %I', :'name', :'name')
+                WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = :'name') \gexec
+              REVOKE ALL ON DATABASE :"name" FROM PUBLIC;
+              SQL
+              echo "database {{ . }}: ready"
+              {{- end }}
+          resources: {{- toYaml $d.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 16Mi}
+{{- end }}

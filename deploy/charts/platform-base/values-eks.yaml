@@ -1,0 +1,11 @@
+# EKS: postgres.external points at RDS (its host name comes from the root Application's
+# facts); S3 is reached directly, so there's no objectstore.external. The Secrets come
+# from AWS Secrets Manager through External Secrets Operator (region, prefix and the RDS
+# secret: facts).
+external:
+  objectstore: null
+dbSetup:
+  enabled: true
+namespaces: [mlflow, airflow, monitoring]
+externalSecrets:
+  enabled: true

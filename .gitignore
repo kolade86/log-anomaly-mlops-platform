@@ -47,3 +47,6 @@ CLAUDE.md
 
 # kind: the generated cluster config
 .kind/
+
+# check_budget.py: the facts it renders the eks apps with
+/.budget/

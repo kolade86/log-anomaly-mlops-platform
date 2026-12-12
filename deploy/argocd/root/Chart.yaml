@@ -1,0 +1,5 @@
+apiVersion: v2
+name: root
+description: The root Application (app of apps), installed by the bootstrap (kind_up.sh or Terraform).
+type: application
+version: 0.1.0

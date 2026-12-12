@@ -9,7 +9,7 @@
   dvc.lock moves from task to task as an XCom.
 - One run at a time (`max_active_runs=1`), and `train` holds the single slot
   of the `training` pool.
-- Idempotent: a run whose key (commit + data + params + force_train) MLflow
+- Idempotent: a run whose key (commit + data + params + force flags) MLflow
   already shows as processed skips everything after `check_already_done`.
 - A gate rejection is an outcome, not a failure: `register` succeeds for
   registered, rejected and already registered.
@@ -64,14 +64,19 @@ def on_failure(context) -> None:
 
 def settings() -> pipeline.Settings:
     conn = Connection.get("objectstore")
+    extra = conn.extra_dejson
     return pipeline.Settings(
         repo_url=Variable.get("pipeline_repo_url"),
         workspace_root=WORKSPACE_ROOT,
         venv_bin=PIPELINE_VENV_BIN,
         mlflow_uri=Variable.get("mlflow_tracking_uri"),
-        s3_endpoint=conn.extra_dejson["endpoint_url"],
-        s3_access_key=conn.login,
-        s3_secret_key=conn.password,
+        # compose and kind: an endpoint and keys; EKS: neither (Pod Identity), and
+        # extra.dvc_url names the account's DVC bucket
+        s3_endpoint=extra.get("endpoint_url"),
+        s3_access_key=conn.login or None,
+        s3_secret_key=conn.password or None,
+        region=extra.get("region_name", "us-east-1"),
+        dvc_url=extra.get("dvc_url"),
     )
 
 
@@ -86,6 +91,11 @@ def settings() -> pipeline.Settings:
         "force_train": Param(
             False, type="boolean", description="run the train stage even if DVC says it's current"
         ),
+        "force_all": Param(
+            False,
+            type="boolean",
+            description="run every stage even if DVC says it's current (a new account)",
+        ),
     },
     default_args={"on_failure_callback": on_failure, **NO_RETRY},
     tags=["training"],
@@ -94,7 +104,9 @@ def settings() -> pipeline.Settings:
 def log_anomaly_training():
     @task(**TRANSIENT)
     def resolve_ref(params=None) -> dict:
-        resolved = pipeline.resolve_ref(settings(), params["git_ref"], params["force_train"])
+        resolved = pipeline.resolve_ref(
+            settings(), params["git_ref"], params["force_train"], params.get("force_all", False)
+        )
         log.info("git_ref %s -> commit %s, key %s", params["git_ref"], resolved["git_sha"],
                  resolved["key"])  # fmt: skip
         return resolved
@@ -113,7 +125,9 @@ def log_anomaly_training():
         @task(task_id=stage, **TRANSIENT, **kwargs)
         def run(resolved: dict, previous: dict | None = None) -> dict:
             lock = previous["lock"] if previous else resolved["lock"]
-            force = stage == "train" and resolved["force_train"]
+            force = pipeline.forced_by(
+                stage, resolved["force_train"], resolved.get("force_all", False)
+            )
             tags = None
             if stage == "train":
                 tags = {

@@ -1,0 +1,278 @@
+name: images
+
+# Our five images: api, monitor, mlflow, airflow, pipeline (the task pods).
+#   pull request: build each one, run its own checks, scan it with Trivy; nothing pushed.
+#   push to main, or manual: the same, then push to ECR (the "build" environment, the
+#     github-build role through OIDC), tagged with scripts/image_tag.sh: the last commit
+#     that changed an image input. Tags are immutable: one already in ECR is skipped.
+#     The push is skipped when no sandbox is active (repository variable SANDBOX_ACTIVE).
+# The paths are the image inputs of scripts/lib/images.sh: the whole repo except docs,
+# deploy, monitoring, scripts, .github and terraform.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!deploy/**'
+      - '!monitoring/**'
+      - '!scripts/**'
+      - '!.github/**'
+      - '!terraform/**'
+      - scripts/lib/images.sh
+      - scripts/image_tag.sh
+      - scripts/check_serve_deps.py
+      - .github/workflows/images.yml
+  push:
+    branches: [main]
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!deploy/**'
+      - '!monitoring/**'
+      - '!scripts/**'
+      - '!.github/**'
+      - '!terraform/**'
+      - scripts/lib/images.sh
+      - scripts/image_tag.sh
+      - scripts/check_serve_deps.py
+      - .github/workflows/images.yml
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: images-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  tag:
+    name: image tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - name: "Checkout (full history: the tag is computed from it)"
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The tag
+        id: tag
+        run: |
+          tag=$(bash scripts/image_tag.sh)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Image tag: \`$tag\`" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: ${{ matrix.name }} (build, checks, Trivy)
+    needs: tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: api, file: docker/api/Dockerfile, context: ., target: "", gate: true}
+          - {name: monitor, file: docker/monitor/Dockerfile, context: ., target: "", gate: true}
+          - {name: mlflow, file: docker/mlflow/Dockerfile, context: docker/mlflow, target: "", gate: false}
+          - {name: airflow, file: docker/airflow/Dockerfile, context: ., target: airflow, gate: false}
+          - {name: pipeline, file: docker/airflow/Dockerfile, context: ., target: pipeline, gate: false}
+    env:
+      IMAGE: log-anomaly/${{ matrix.name }}:${{ needs.tag.outputs.tag }}
+      TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4
+
+      # the monitor's tests, Evidently drift included, on the image's own dependencies
+      # (pandas 2: see requirements-monitor.txt)
+      - name: Monitor tests (the image's test stage)
+        if: matrix.name == 'monitor'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7
+        with:
+          context: .
+          file: docker/monitor/Dockerfile
+          target: test
+          cache-from: type=gha,scope=monitor
+          cache-to: type=gha,mode=max,scope=monitor
+
+      - name: Build (layers cached between runs)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          target: ${{ matrix.target }}
+          platforms: linux/amd64
+          tags: ${{ env.IMAGE }}
+          build-args: GIT_SHA=${{ needs.tag.outputs.tag }}
+          load: true
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+      - name: "api: no training packages in the image; the API imports"
+        if: matrix.name == 'api'
+        run: |
+          docker run --rm --read-only --tmpfs /tmp -v "$PWD/scripts:/scripts:ro" \
+            "$IMAGE" python /scripts/check_serve_deps.py
+
+      - name: "monitor: imports as its non-root user, on a read-only filesystem"
+        if: matrix.name == 'monitor'
+        run: |
+          docker run --rm --read-only --tmpfs /tmp "$IMAGE" \
+            python -c "import evidently, log_anomaly.monitoring.app; print('ok')"
+
+      - name: "airflow: DAG integrity tests"
+        if: matrix.name == 'airflow'
+        run: |
+          docker run --rm -v "$PWD/tests/dags:/opt/airflow/tests-dags:ro" "$IMAGE" \
+            bash -c "pip install -q pytest==9.2.0 && \
+                     python -m pytest -q -p no:cacheprovider /opt/airflow/tests-dags"
+
+      # the KubernetesExecutor's task pods run the DAG from this image: it must import
+      # there too (minimal Airflow, same version), with a read-only root as in the cluster
+      - name: "pipeline: DAG integrity tests (read-only root)"
+        if: matrix.name == 'pipeline'
+        run: |
+          docker run --rm --read-only --tmpfs /tmp --tmpfs /home/airflow:uid=50000 \
+            -v "$PWD/tests/dags:/opt/airflow/tests-dags:ro" "$IMAGE" \
+            bash -c "pip install -q --target /tmp/pt pytest==9.2.0 && \
+                     PYTHONPATH=/tmp/pt python -m pytest -q -p no:cacheprovider /opt/airflow/tests-dags"
+
+      - name: Size
+        run: docker image ls "$IMAGE" --format '{{.Repository}}:{{.Tag}} {{.Size}}' | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Trivy runs from its image, pinned by digest (not a third-party action).
+      - name: Trivy, report HIGH and CRITICAL
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$HOME/.cache/trivy:/root/.cache/trivy" "$TRIVY_IMAGE" \
+            image --scanners vuln --severity HIGH,CRITICAL --exit-code 0 "$IMAGE"
+
+      # the gate covers the images we build from slim bases (api, monitor); the others
+      # inherit upstream images (MLflow, Airflow) whose fixes we can't make: reported only
+      - name: Trivy, fail on CRITICAL with a fix available
+        if: matrix.gate
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$HOME/.cache/trivy:/root/.cache/trivy" "$TRIVY_IMAGE" \
+            image --scanners vuln --severity CRITICAL --ignore-unfixed --skip-db-update \
+            --exit-code 1 "$IMAGE"
+
+  serve-deps:
+    name: Slim serving install (clean virtualenv)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6
+        with:
+          python-version: '3.12'
+      - name: pip install ".[serve]", then check what it brought
+        run: |
+          python -m venv /tmp/serve
+          /tmp/serve/bin/pip install -q ".[serve]"
+          /tmp/serve/bin/python scripts/check_serve_deps.py
+
+  no-push:
+    name: push to ECR (skipped, no sandbox)
+    needs: [tag, build, serve-deps]
+    if: github.event_name != 'pull_request' && vars.SANDBOX_ACTIVE != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Say why
+        run: |
+          echo "No sandbox is active (SANDBOX_ACTIVE isn't \"true\"): images built and scanned, not pushed." >> "$GITHUB_STEP_SUMMARY"
+
+  push:
+    name: push ${{ matrix.name }} to ECR
+    needs: [tag, build, serve-deps]
+    if: github.event_name != 'pull_request' && vars.SANDBOX_ACTIVE == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: build
+    permissions:
+      contents: read
+      id-token: write  # OIDC token for the AWS role
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: api, file: docker/api/Dockerfile, context: ., target: ""}
+          - {name: monitor, file: docker/monitor/Dockerfile, context: ., target: ""}
+          - {name: mlflow, file: docker/mlflow/Dockerfile, context: docker/mlflow, target: ""}
+          - {name: airflow, file: docker/airflow/Dockerfile, context: ., target: airflow}
+          - {name: pipeline, file: docker/airflow/Dockerfile, context: ., target: pipeline}
+    env:
+      TAG: ${{ needs.tag.outputs.tag }}
+      REPOSITORY: log-anomaly/${{ matrix.name }}
+      REGISTRY: ${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION }}.amazonaws.com
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
+        with:
+          persist-credentials: false
+
+      - name: "AWS credentials (OIDC, github-build role: ECR push only)"
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e  # v6
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/log-anomaly-github-build
+          role-session-name: images-${{ matrix.name }}-${{ github.run_id }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Already in ECR? (tags are immutable)
+        id: present
+        run: |
+          if aws ecr describe-images --repository-name "$REPOSITORY" --image-ids "imageTag=$TAG" >/dev/null 2>&1; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+            echo "$REPOSITORY:$TAG already in ECR, skipped" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Log in to ECR
+        if: steps.present.outputs.present == 'false'
+        run: aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY"
+
+      - name: Set up Docker Buildx
+        if: steps.present.outputs.present == 'false'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4
+
+      # the same build as the scanned one: same inputs, layers from the same cache
+      - name: Build and push
+        if: steps.present.outputs.present == 'false'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          target: ${{ matrix.target }}
+          platforms: linux/amd64
+          tags: ${{ env.REGISTRY }}/${{ env.REPOSITORY }}:${{ env.TAG }}
+          build-args: GIT_SHA=${{ env.TAG }}
+          push: true
+          provenance: false
+          cache-from: type=gha,scope=${{ matrix.name }}
+
+      - name: Log out
+        if: always() && steps.present.outputs.present == 'false'
+        run: docker logout "$REGISTRY" || true

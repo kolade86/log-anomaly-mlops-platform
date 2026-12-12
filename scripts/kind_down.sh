@@ -5,7 +5,7 @@
 #   docker compose stop objectstore postgres
 set -euo pipefail
 CLUSTER=log-anomaly
-if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
+if grep -qx "$CLUSTER" <<<"$(kind get clusters 2>/dev/null)"; then
   kind delete cluster --name "$CLUSTER"
 else
   echo "no kind cluster named $CLUSTER"

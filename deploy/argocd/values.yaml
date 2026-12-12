@@ -1,5 +1,6 @@
-# Argo CD (chart argo-cd 10.20.9), installed by scripts/kind_up.sh: the only thing the
-# bootstrap installs (on EKS, Terraform does it). Everything else comes from Git.
+# Argo CD (chart argo-cd 10.20.9): the only thing the bootstrap installs (kind:
+# scripts/kind_up.sh; EKS: Terraform, terraform/modules/argocd). The same values on both.
+# Everything else comes from Git.
 # Lean: no Dex, notifications or ApplicationSet controller; one replica each.
 
 global:

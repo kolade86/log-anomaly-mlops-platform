@@ -1,0 +1,189 @@
+# The Pluralsight Cloud sandbox allows only part of AWS (its published list, read
+# 12 Dec 2026). The validations below refuse what it doesn't allow, before anything is
+# created: the sandbox suspends a lab that tries.
+
+variable "region" {
+  description = "AWS region: the sandbox allows us-east-1 and us-west-2 only."
+  type        = string
+  default     = "us-east-1"
+  validation {
+    condition     = contains(["us-east-1", "us-west-2"], var.region)
+    error_message = "The sandbox allows us-east-1 and us-west-2 only."
+  }
+}
+
+variable "eks_public_access_cidrs" {
+  description = "Who may reach the EKS API's public endpoint. Open by default: GitHub-hosted runners (the terraform workflows) have no fixed addresses. Production: a private endpoint reached from self-hosted runners or a VPN (docs/sandbox-tradeoffs.md)."
+  type        = list(string)
+  default     = ["0.0.0.0/0"]
+  validation {
+    condition     = length(var.eks_public_access_cidrs) > 0 && alltrue([for c in var.eks_public_access_cidrs : can(cidrhost(c, 0))])
+    error_message = "Give one or more CIDRs."
+  }
+}
+
+variable "eks_admin_principal_arns" {
+  description = "IAM principals made cluster admin besides the identity that applies (the github-terraform role): e.g. your own, for kubectl. Set by the workflows from the EKS_ADMIN_ARNS repository variable."
+  type        = list(string)
+  default     = []
+}
+
+variable "app_role_mode" {
+  description = "IAM for the app pods: per_app (one role per app, each scoped to what it needs: the production standard) or shared (one role for all four, when the sandbox's 10-role limit is tight). scripts/eks_up.sh recommends one."
+  type        = string
+  default     = "shared"
+  validation {
+    condition     = contains(["shared", "per_app"], var.app_role_mode)
+    error_message = "app_role_mode: shared or per_app."
+  }
+}
+
+# --- nodes ----------------------------------------------------------------------------
+
+variable "node_instance_type" {
+  description = "EC2 type for both node groups (t3.medium: 2 vCPU, 4 GiB)."
+  type        = string
+  default     = "t3.medium"
+  validation {
+    # the sandbox: t2/t3/t3a/t4g micro to medium, m4/m5 medium and large. t4g is
+    # refused here too: it's ARM, and our images are built for amd64.
+    condition     = can(regex("^((t2|t3|t3a)\\.(micro|small|medium)|(m4|m5)\\.(medium|large))$", var.node_instance_type))
+    error_message = "Allowed: t2/t3/t3a micro, small or medium, or m4/m5 medium or large (t4g is ARM: our images are amd64)."
+  }
+}
+
+variable "platform_node_count" {
+  description = "Nodes in the platform group."
+  type        = number
+  default     = 4
+  validation {
+    condition     = var.platform_node_count >= 1 && var.platform_node_count + var.training_node_count <= 9
+    error_message = "The sandbox allows at most 9 instances in all (stopped ones included)."
+  }
+}
+
+variable "training_node_count" {
+  description = "Nodes in the training group (tainted pool=training)."
+  type        = number
+  default     = 1
+  validation {
+    condition     = var.training_node_count >= 1 && var.training_node_count <= 8
+    error_message = "1 to 8 training nodes (the total is checked on platform_node_count)."
+  }
+}
+
+variable "max_pods" {
+  description = "The kubelet's maxPods. EKS reserves 255 Mi + 11 Mi per pod: 30 leaves ~3.09 GiB allocatable on a t3.medium."
+  type        = number
+  default     = 30
+  validation {
+    condition     = var.max_pods >= 17 && var.max_pods <= 110
+    error_message = "maxPods: 17 to 110."
+  }
+}
+
+variable "node_volume_gb" {
+  description = "Each node's gp3 root volume."
+  type        = number
+  default     = 30
+  validation {
+    condition     = var.node_volume_gb >= 20 && var.node_volume_gb <= 100
+    error_message = "The sandbox allows volumes of at most 100 GB."
+  }
+}
+
+# --- EKS ------------------------------------------------------------------------------
+
+variable "kubernetes_version" {
+  description = "EKS Kubernetes version, in standard support (1.37: until 1 Dec 2027)."
+  type        = string
+  default     = "1.37"
+  validation {
+    condition     = can(regex("^1\\.[0-9]+$", var.kubernetes_version))
+    error_message = "A Kubernetes minor version, e.g. 1.37."
+  }
+}
+
+variable "addon_versions" {
+  description = "Managed add-on versions, pinned. \"\": EKS's default for the Kubernetes version (resolved at plan; pin it after the first apply). null: not installed."
+  type        = map(string)
+  default = {
+    vpc-cni                = "v1.23.2-eksbuild.12"
+    kube-proxy             = "v1.37.0-eksbuild.39"
+    coredns                = "v1.14.7-eksbuild.35"
+    eks-pod-identity-agent = ""
+    metrics-server         = ""
+  }
+}
+
+# --- RDS ------------------------------------------------------------------------------
+
+variable "rds_engine_version" {
+  description = "PostgreSQL major version (RDS picks the newest minor)."
+  type        = string
+  default     = "18"
+}
+
+variable "rds_instance_class" {
+  type    = string
+  default = "db.t3.micro"
+  validation {
+    condition     = can(regex("^db\\.(t3|t4g)\\.(micro|small|medium)$", var.rds_instance_class))
+    error_message = "The sandbox allows db.t3 or db.t4g, micro to medium."
+  }
+}
+
+variable "rds_storage_gb" {
+  type    = number
+  default = 20
+  validation {
+    condition     = var.rds_storage_gb >= 20 && var.rds_storage_gb <= 50
+    error_message = "RDS storage: 20 to 50 GB (the sandbox allows at most 50)."
+  }
+}
+
+# --- Argo CD and the platform (install_argocd = true) ---------------------------------
+
+variable "install_argocd" {
+  description = "Install Argo CD and the root Application. The terraform-apply workflow applies the AWS layer with false first (the cluster must exist before the helm provider can reach it), then true."
+  type        = bool
+  default     = true
+}
+
+variable "argocd_chart_version" {
+  description = "The argo-cd chart (the same as scripts/kind_up.sh)."
+  type        = string
+  default     = "10.20.9"
+}
+
+variable "repo_url" {
+  description = "This repository's HTTPS clone URL (Argo CD syncs from it; the workflows set it)."
+  type        = string
+  default     = ""
+  validation {
+    condition     = !var.install_argocd || startswith(var.repo_url, "https://")
+    error_message = "repo_url (https://...) is required to install Argo CD."
+  }
+}
+
+variable "target_revision" {
+  description = "The branch, tag or commit Argo CD syncs."
+  type        = string
+  default     = "main"
+}
+
+variable "image_tag" {
+  description = "The tag of our images in ECR: the last commit that changed an image input (scripts/image_tag.sh, as in the images workflow)."
+  type        = string
+  default     = ""
+  validation {
+    condition     = !var.install_argocd || can(regex("^[0-9a-f]{7,40}$", var.image_tag))
+    error_message = "image_tag (a git SHA) is required to install Argo CD."
+  }
+}
+
+variable "metrics_server_addon" {
+  description = "Use EKS's metrics-server add-on (false: Argo CD installs the metrics-server chart)."
+  type        = bool
+  default     = true
+}

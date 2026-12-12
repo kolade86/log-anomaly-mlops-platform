@@ -14,6 +14,7 @@ spec:
       labels: {app.kubernetes.io/name: monitor, app.kubernetes.io/part-of: log-anomaly}
     spec:
       enableServiceLinks: false
+      serviceAccountName: monitor
       automountServiceAccountToken: false
       priorityClassName: {{ $v.priorityClassName }}
       securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
@@ -22,12 +23,16 @@ spec:
       {{- end }}
       containers:
         - name: monitor
-          image: {{ include "log-anomaly.image" (dict "image" $v.image "tag" .Values.imageTag) }}
+          image: {{ include "log-anomaly.image" (dict "image" $v.image "root" .) }}
           imagePullPolicy: IfNotPresent
           env:
             - {name: MONITOR_INTERVAL, value: {{ $v.interval | quote }}}
             - {name: MONITOR_WINDOW, value: {{ $v.window | quote }}}
-            - {name: S3_ENDPOINT_URL, value: {{ .Values.s3EndpointUrl | quote }}}
+            {{- with .Values.s3EndpointUrl }}
+            - {name: S3_ENDPOINT_URL, value: {{ . | quote }}}
+            {{- end }}
+            - {name: CAPTURE_BUCKET, value: {{ .Values.captureBucket | quote }}}
+            - {name: DVC_BUCKET, value: {{ .Values.dvcBucket | quote }}}
             - {name: MLFLOW_TRACKING_URI, value: {{ .Values.mlflowTrackingUri | quote }}}
             - {name: LABELS_PATH, value: /tmp/labels/blocks.csv}
             - {name: LABELS_DVC_MD5, value: {{ $v.labelsDvcMd5 | quote }}}
@@ -47,6 +52,8 @@ spec:
       volumes:
         - name: tmp  # HOME, the labels and the reference-features cache
           emptyDir: {sizeLimit: 512Mi}
+---
+{{ include "log-anomaly.serviceAccount" (dict "name" "monitor") }}
 ---
 apiVersion: v1
 kind: Service

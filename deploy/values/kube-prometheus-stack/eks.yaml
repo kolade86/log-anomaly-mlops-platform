@@ -1,0 +1,13 @@
+# kube-prometheus-stack on EKS. No persistent volumes at all (no EBS CSI driver in the
+# sandbox): Prometheus keeps a few hours in an emptyDir, so a restarted pod starts
+# empty; Grafana is stateless (dashboards and the datasource are provisioned from Git).
+prometheus:
+  prometheusSpec:
+    retention: 6h
+    retentionSize: 512MB
+    storageSpec:
+      emptyDir:
+        sizeLimit: 1Gi
+alertmanager:
+  alertmanagerSpec:
+    retention: 6h

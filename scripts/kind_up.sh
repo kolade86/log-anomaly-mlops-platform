@@ -39,14 +39,14 @@ step "external services: objectstore and postgres (compose)"
 docker compose up -d --wait objectstore postgres
 for c in log-anomaly-objectstore-1 log-anomaly-postgres-1; do
   docker network inspect kind >/dev/null 2>&1 || docker network create kind >/dev/null
-  if ! docker inspect -f '{{json .NetworkSettings.Networks}}' "$c" | grep -q '"kind"'; then
+  if ! grep -q '"kind"' <<<"$(docker inspect -f '{{json .NetworkSettings.Networks}}' "$c")"; then
     docker network connect kind "$c"
     echo "attached $c to the kind network"
   fi
 done
 
 step "cluster $CLUSTER"
-if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
+if grep -qx "$CLUSTER" <<<"$(kind get clusters 2>/dev/null)"; then
   echo "exists"
 else
   mkdir -p .kind
@@ -58,7 +58,7 @@ kubectl get nodes -L pool \
   -o custom-columns='NODE:.metadata.name,POOL:.metadata.labels.pool,MEMORY:.status.allocatable.memory,CPU:.status.allocatable.cpu'
 
 step "our images"
-scripts/kind_images.sh load
+bash scripts/kind_images.sh load
 
 step "namespaces and secrets (from .env)"
 apply_secret() {  # namespace name key=value...
@@ -94,12 +94,12 @@ apply_secret monitoring grafana-admin "admin-user=admin" "admin-password=$GRAFAN
 
 step "Argo CD $ARGOCD_CHART_VERSION"
 helm upgrade --install argocd argo-cd --repo https://argoproj.github.io/argo-helm \
-  --version "$ARGOCD_CHART_VERSION" -n argocd -f deploy/argocd/values-kind.yaml --wait --timeout 10m
+  --version "$ARGOCD_CHART_VERSION" -n argocd -f deploy/argocd/values.yaml --wait --timeout 10m
 
 step "root Application: deploy/argocd/apps at $TARGET_REVISION ($ENV_NAME)"
-sed -e "s|\${REPO_URL}|$PIPELINE_REPO_URL|g" \
-  -e "s|\${TARGET_REVISION}|$TARGET_REVISION|g" -e "s|\${ENV_NAME}|$ENV_NAME|g" \
-  deploy/argocd/root-app.yaml | kubectl apply -f -
+# the same chart Terraform installs on EKS (there, with the account's facts)
+helm template root deploy/argocd/root -n argocd --set-string "repoURL=$PIPELINE_REPO_URL" \
+  --set-string "targetRevision=$TARGET_REVISION" --set-string "env=$ENV_NAME" | kubectl apply -f -
 
 if $WAIT; then
   step "waiting until every Application is Synced and Healthy"

@@ -1,14 +1,53 @@
 {{- $_ := required "repoURL is required (the root Application sets it)" .Values.repoURL }}
 {{- $env := .Values.env }}
 {{- $c := .Values.charts }}
-# wave -3: what everything else needs (external services, priority classes)
+{{- $f := .Values.facts }}
+{{- /* EKS: the facts each child needs, as values (empty on kind) */}}
+{{- $base := dict }}
+{{- $mlflow := dict }}
+{{- $airflow := dict }}
+{{- $apps := dict }}
+{{- if $f }}
+{{- $reg := required "facts.ecrRegistry is required" $f.ecrRegistry }}
+{{- $tag := required "facts.imageTag is required" $f.imageTag }}
+{{- $region := required "facts.region is required" $f.region }}
+{{- $base = dict
+      "external" (dict "postgres" (dict "externalName" (required "facts.rdsEndpoint is required" $f.rdsEndpoint)))
+      "externalSecrets" (dict "region" $region
+        "prefix" (required "facts.secretsPrefix is required" $f.secretsPrefix)
+        "rdsMasterSecret" (required "facts.rdsMasterSecretArn is required" $f.rdsMasterSecretArn)) }}
+{{- $mlflow = dict "image" (dict "repository" (printf "%s/log-anomaly/mlflow" $reg) "tag" $tag)
+      "artifactsDestination" (printf "s3://%s" $f.buckets.mlflow) "region" $region }}
+{{- $airflow = dict
+      "defaultAirflowRepository" (printf "%s/log-anomaly/airflow" $reg) "defaultAirflowTag" $tag
+      "images" (dict "pod_template" (dict "repository" (printf "%s/log-anomaly/pipeline" $reg) "tag" $tag))
+      "config" (dict "logging" (dict "remote_base_log_folder" (printf "s3://%s/logs" $f.buckets.airflowLogs)))
+      "env" (list
+        (dict "name" "AIRFLOW_VAR_MLFLOW_TRACKING_URI" "value" "http://mlflow.mlflow:5000")
+        (dict "name" "AWS_DEFAULT_REGION" "value" $region)
+        (dict "name" "AIRFLOW_CONN_AWS_LOGS" "value" (printf "{\"conn_type\": \"aws\", \"extra\": {\"region_name\": \"%s\"}}" $region))
+        (dict "name" "AIRFLOW_CONN_OBJECTSTORE" "value" (printf "{\"conn_type\": \"aws\", \"extra\": {\"region_name\": \"%s\", \"dvc_url\": \"s3://%s\"}}" $region $f.buckets.dvc))
+        (dict "name" "AIRFLOW_VAR_PIPELINE_REPO_URL" "value" .Values.repoURL)) }}
+{{- $apps = dict "imageRegistry" (printf "%s/" $reg) "imageTag" $tag "region" $region
+      "captureBucket" $f.buckets.capture "dvcBucket" $f.buckets.dvc }}
+{{- end }}
+{{- if $f }}
+# wave -4 (EKS): External Secrets Operator, before anything that reads a Secret
+{{ include "app.chart" (dict "root" . "name" "external-secrets" "wave" -4 "namespace" "external-secrets"
+     "chart" $c.externalSecrets) }}
+---
+{{- end }}
+# wave -3: what everything else needs (external services, priority classes, databases)
 {{ include "app.local" (dict "root" . "name" "platform-base" "wave" -3 "namespace" "external"
-     "path" "deploy/charts/platform-base" "valueFiles" (list (printf "values-%s.yaml" $env))) }}
+     "path" "deploy/charts/platform-base" "valueFiles" (list (printf "values-%s.yaml" $env))
+     "values" $base) }}
 ---
 # wave -2: cluster add-ons and the CRDs later apps use (ServiceMonitor, PrometheusRule, Rollout)
+{{- if not $f.metricsServerAddon }}
 {{ include "app.chart" (dict "root" . "name" "metrics-server" "wave" -2 "namespace" "kube-system"
      "chart" $c.metricsServer) }}
 ---
+{{- end }}
 {{ include "app.chart" (dict "root" . "name" "argo-rollouts" "wave" -2 "namespace" "argo-rollouts"
      "chart" $c.argoRollouts) }}
 ---
@@ -18,14 +57,16 @@
 ---
 # wave -1: the tracking server and registry
 {{ include "app.local" (dict "root" . "name" "mlflow" "wave" -1 "namespace" "mlflow"
-     "path" "deploy/charts/mlflow" "valueFiles" (list (printf "values-%s.yaml" $env))) }}
+     "path" "deploy/charts/mlflow" "valueFiles" (list (printf "values-%s.yaml" $env))
+     "values" $mlflow) }}
 ---
 # wave 0: the orchestrator, our apps, our rules and dashboards
 {{ include "app.chart" (dict "root" . "name" "airflow" "wave" 0 "namespace" "airflow"
-     "chart" $c.airflow) }}
+     "chart" $c.airflow "values" $airflow) }}
 ---
 {{ include "app.local" (dict "root" . "name" "log-anomaly" "wave" 0 "namespace" "log-anomaly"
-     "path" "deploy/charts/log-anomaly" "valueFiles" (list (printf "values-%s.yaml" $env))) }}
+     "path" "deploy/charts/log-anomaly" "valueFiles" (list (printf "values-%s.yaml" $env))
+     "values" $apps) }}
 ---
 {{ include "app.local" (dict "root" . "name" "log-anomaly-monitoring" "wave" 0 "namespace" "monitoring"
      "path" "monitoring") }}

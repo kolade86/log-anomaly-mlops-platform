@@ -1,0 +1,14 @@
+# Argo Rollouts (chart argo-rollouts 2.43.12): the controller only. The canary itself
+# comes in stage 12; here it just has to be installed and healthy.
+controller:
+  replicas: 1
+  image:
+    tag: v1.10.2@sha256:2a395642ea411ae7b09274a560c3934b16134dfe36f5ffaaa6054c8a21a2eecf
+  resources:
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {cpu: 500m, memory: 256Mi}
+dashboard:
+  enabled: false
+notifications:
+  secret:
+    create: false

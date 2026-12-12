@@ -1,0 +1,23 @@
+# Apache Airflow on EKS. The images (ECR) and the environment variables (region, the
+# tasks' objectstore connection: S3 through Pod Identity, no keys; the repo URL) come from
+# the root Application's facts (deploy/argocd/apps/templates/apps.yaml); this file holds
+# what's fixed. The Secrets come from AWS Secrets Manager through ESO.
+config:
+  logging:
+    # task logs to S3 (the airflow-logs bucket, from the facts): the task pod uploads
+    # its log when it ends, and the API server reads it from there. Credentials: EKS Pod
+    # Identity (airflow-worker and airflow-api-server); the connection only names the
+    # region (AIRFLOW_CONN_AWS_LOGS, also from the facts).
+    remote_logging: "True"
+    remote_log_conn_id: aws_logs
+    delete_local_logs: "True"
+  kubernetes_executor:
+    delete_worker_pods: "True"  # the logs are in S3
+    delete_worker_pods_on_failure: "True"
+
+# the async engine (asyncpg) gets its own URI with TLS required (asyncpg doesn't take
+# libpq's sslmode), from the airflow-metadata Secret (ESO). The task pods don't get it.
+secret:
+  - envName: AIRFLOW__DATABASE__SQL_ALCHEMY_CONN_ASYNC
+    secretName: airflow-metadata
+    secretKey: async-connection
