@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The first local step in a new sandbox account: check the identity and the region, and
 # create the Terraform state bucket (terraform/bootstrap-backend.sh: it writes to AWS, so
-# you run it). Nothing else: you apply terraform/environments/sandbox yourself, as the
+# you run it). Nothing else: you apply terraform/environments/dev yourself, as the
 # printed next steps (and docs/runbook-eks.md) say.
 #
 #   scripts/eks_up.sh          identity, region, state bucket, next steps
@@ -50,14 +50,14 @@ bash terraform/bootstrap-backend.sh "$REGION"
 step "3 next"
 cat <<MSG
 
-1. terraform/environments/sandbox/terraform.tfvars (from terraform.tfvars.example):
+1. terraform/environments/dev/terraform.tfvars (from terraform.tfvars.example):
      region                   = "$REGION"
      eks_admin_principal_arns = ["$ME"]
      github                   = { ... }   the numeric IDs: https://api.github.com/repos/<owner>/<repo>
      install_argocd           = false
 
 2. First apply (the AWS layer, GitHub's OIDC trust and ECR included; ~20-25 min):
-     terraform -chdir=terraform/environments/sandbox apply
+     terraform -chdir=terraform/environments/dev apply
 
 3. GitHub (Settings > Secrets and variables > Actions > Variables):
      AWS_ACCOUNT_ID = $ACCOUNT
@@ -69,7 +69,7 @@ cat <<MSG
    (~15-25 min). Its summary shows the image tag.
 
 5. Second apply: in terraform.tfvars set install_argocd = true, repo_url and image_tag,
-   then: terraform -chdir=terraform/environments/sandbox apply   (~3-5 min; Argo CD then
+   then: terraform -chdir=terraform/environments/dev apply   (~3-5 min; Argo CD then
    syncs the platform in ~10-15 min)
 
 6. scripts/eks_ports.sh (Argo CD and every UI), scripts/eks_up.sh data, then train and

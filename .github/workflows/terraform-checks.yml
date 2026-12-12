@@ -1,6 +1,6 @@
 name: terraform-checks
 
-# Offline checks of the Terraform root (terraform/environments/sandbox) and its modules:
+# Offline checks of the Terraform root (terraform/environments/dev) and its modules:
 # fmt, validate, terraform test (the sandbox's limits and the OIDC trust, with mocked
 # providers) and tflint. No AWS credentials.
 on:
@@ -25,7 +25,7 @@ jobs:
       contents: read
     defaults:
       run:
-        working-directory: terraform/environments/sandbox
+        working-directory: terraform/environments/dev
 
     steps:
       - name: Checkout

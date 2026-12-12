@@ -9,7 +9,7 @@ variable "region" {
 }
 
 variable "github" {
-  description = "The repository whose workflows may assume the roles, with the numeric IDs of its owner and itself (the sandbox root validates them)."
+  description = "The repository whose workflows may assume the roles, with the numeric IDs of its owner and itself (the dev root validates them)."
   type = object({
     owner      = string
     owner_id   = string

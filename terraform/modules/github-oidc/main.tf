@@ -1,5 +1,5 @@
 # The trust between GitHub Actions and this account: GitHub's OIDC provider and two roles.
-# Part of the sandbox root, applied locally with everything else.
+# Part of the dev root, applied locally with everything else.
 #
 #   github-terraform  trusted only by jobs in the terraform-plan and terraform-apply
 #                     environments: the terraform-plan workflow's read-only plan (the

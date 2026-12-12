@@ -16,7 +16,7 @@ Fails (exit 1) if:
 Pools and sizes (--env, alias --profile):
 - kind: deploy/kind/gen_config.py: 4 platform and 1 training node, each with a
   t3.medium's allocatable as kind emulates it (3,388,360 Ki, 1,930 m);
-- eks: terraform/environments/sandbox (node counts, maxPods): a t3.medium's capacity
+- eks: terraform/environments/dev (node counts, maxPods): a t3.medium's capacity
   less EKS's reservation, 255 Mi + 11 Mi x maxPods, and the 100 Mi eviction threshold
   (maxPods 30: 3,241,928 Ki), 1,930 m. EKS runs no control-plane node, but its add-ons
   run pods on the nodes: the rendered mode counts them (EKS_SYSTEM below).
@@ -61,7 +61,7 @@ POOLS = {"platform": GEN.PLATFORM_WORKERS, "training": GEN.TRAINING_WORKERS}
 
 # EKS: a t3.medium's memory capacity as the kubelet reports it, and the reservation
 T3_MEDIUM_CAPACITY_KI = 3_943_368
-TF_VARIABLES = ROOT / "terraform/environments/sandbox/variables.tf"
+TF_VARIABLES = ROOT / "terraform/environments/dev/variables.tf"
 # Example facts for rendering the eks apps (Terraform passes the real ones)
 EKS_FACTS = {
     "region": "us-east-1",

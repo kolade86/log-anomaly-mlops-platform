@@ -2,7 +2,7 @@
 # Shared by the EKS scripts (sourced): terraform outputs, the kubeconfig context, and a
 # kubectl that matches the cluster.
 
-TF_DIR=terraform/environments/sandbox
+TF_DIR=terraform/environments/dev
 CONTEXT=log-anomaly-eks
 START=${START:-$(date +%s)}
 
@@ -12,7 +12,7 @@ step() { echo; echo "== $* ($(( $(date +%s) - START )) s)"; }
 tf_out() { terraform -chdir="$TF_DIR" output -raw "$1"; }
 tf_out_json() { terraform -chdir="$TF_DIR" output -json "$1"; }
 
-# The cluster's Kubernetes minor version (terraform/environments/sandbox: kubernetes_version).
+# The cluster's Kubernetes minor version (terraform/environments/dev: kubernetes_version).
 cluster_minor() {
   local v
   v=$(tf_out kubernetes_version 2>/dev/null || true)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The terraform-plan workflow's set-up: initialise terraform/environments/sandbox against
+# The terraform-plan workflow's set-up: initialise terraform/environments/dev against
 # this account's state bucket, then export the inputs of the last local apply (the
 # applied_inputs output) as TF_VAR_ values, so the plan shows what this pull request's
 # code would change with your terraform.tfvars. Nothing is computed here: before the first
@@ -10,11 +10,11 @@ cd "$(dirname "$0")/../.."
 : "${AWS_ACCOUNT_ID:?set the repository variable AWS_ACCOUNT_ID}"
 : "${AWS_REGION:?set the repository variable AWS_REGION}"
 : "${GITHUB_ENV:?runs inside GitHub Actions}"
-dir=terraform/environments/sandbox
+dir=terraform/environments/dev
 
 terraform -chdir="$dir" init -input=false -lockfile=readonly \
   -backend-config="bucket=log-anomaly-${AWS_ACCOUNT_ID}-tfstate" \
-  -backend-config="key=sandbox/terraform.tfstate" \
+  -backend-config="key=dev/terraform.tfstate" \
   -backend-config="region=$AWS_REGION" \
   -backend-config="encrypt=true" \
   -backend-config="use_lockfile=true"

@@ -1,6 +1,6 @@
 name: terraform-plan
 
-# `terraform plan` of terraform/environments/sandbox against the live sandbox account,
+# `terraform plan` of terraform/environments/dev against the live sandbox account,
 # shown in the job summary: what this code would change if you applied it locally. It
 # plans with the inputs of your last apply (the applied_inputs output in the state), never
 # applies, and doesn't lock the state (a local apply may be running). AWS access through
@@ -19,7 +19,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: terraform-plan-sandbox
+  group: terraform-plan-dev
   cancel-in-progress: false
 
 jobs:
@@ -34,7 +34,7 @@ jobs:
         run: echo "No sandbox is active (repository variable SANDBOX_ACTIVE isn't \"true\"), so there is nothing to plan against." >> "$GITHUB_STEP_SUMMARY"
 
   plan:
-    name: plan (sandbox)
+    name: plan (dev)
     if: vars.SANDBOX_ACTIVE == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -70,16 +70,16 @@ jobs:
 
       - name: Nothing applied yet
         if: env.APPLIED != 'true'
-        run: echo "The sandbox root hasn't been applied in this account yet (no applied_inputs in the state), so there is nothing to plan against." >> "$GITHUB_STEP_SUMMARY"
+        run: echo "The dev root hasn't been applied in this account yet (no applied_inputs in the state), so there is nothing to plan against." >> "$GITHUB_STEP_SUMMARY"
 
       - name: terraform plan
         if: env.APPLIED == 'true'
-        working-directory: terraform/environments/sandbox
+        working-directory: terraform/environments/dev
         run: |
           set -o pipefail
           terraform plan -input=false -no-color -lock=false | tee plan.txt
           {
-            echo "## terraform plan (sandbox)"
+            echo "## terraform plan (dev)"
             echo "Planned with the inputs of the last apply (install_argocd: $TF_VAR_install_argocd, image tag: \`${TF_VAR_image_tag:-none}\`)."
             echo
             grep -E '^(Plan:|No changes\.)' plan.txt || true

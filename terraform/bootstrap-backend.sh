@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Create this account's Terraform state bucket (once per account), write backend.hcl and
-# run terraform init for terraform/environments/sandbox. Run by you, never by an
+# run terraform init for terraform/environments/dev. Run by you, never by an
 # assistant: it writes to AWS. scripts/eks_up.sh runs it.
 #
 #   terraform/bootstrap-backend.sh [region]      (default: AWS_REGION, else us-east-1)
 #
 # The bucket: log-anomaly-<account-id>-tfstate, versioned, encrypted (SSE-S3), public
 # access blocked, tagged project=log-anomaly. Locking: S3 lock files (use_lockfile), so
-# no DynamoDB table. Key: sandbox/terraform.tfstate.
+# no DynamoDB table. Key: dev/terraform.tfstate.
 # backend.hcl is gitignored (the bucket name holds the account ID); the terraform-plan
 # workflow passes the same settings on the command line.
 # Safe to re-run. scripts/eks_down.sh leaves this bucket; it says how to delete it.
@@ -40,10 +40,10 @@ aws s3api put-public-access-block --bucket "$BUCKET" --public-access-block-confi
 aws s3api put-bucket-tagging --bucket "$BUCKET" \
   --tagging 'TagSet=[{Key=project,Value=log-anomaly},{Key=purpose,Value=terraform-state}]'
 
-dir=environments/sandbox
+dir=environments/dev
 cat > "$dir/backend.hcl" <<HCL
 bucket       = "$BUCKET"
-key          = "sandbox/terraform.tfstate"
+key          = "dev/terraform.tfstate"
 region       = "$REGION"
 encrypt      = true
 use_lockfile = true

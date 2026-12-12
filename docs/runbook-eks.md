@@ -8,7 +8,7 @@ registry ("rebuild, not restore", [design.md](design.md) section 6).
 
 Who does what:
 - **You, locally:** every change to AWS. One Terraform root,
-  `terraform/environments/sandbox`, holds the whole AWS layer, GitHub's OIDC trust
+  `terraform/environments/dev`, holds the whole AWS layer, GitHub's OIDC trust
   included; you apply it twice (without Argo CD, then with it). Also the data upload, the
   training trigger and promotion.
 - **GitHub workflows**, through OIDC (no stored AWS keys): `images` pushes the images to
@@ -36,11 +36,11 @@ Where the sandbox forces a departure from production practice, it is written dow
 | # | Step | Who | What happens | Expected time |
 |---|---|---|---|---|
 | 1 | `scripts/eks_up.sh` | you, locally | Checks the identity and region; creates the state bucket `log-anomaly-<account-id>-tfstate` and runs `terraform init` (`terraform/bootstrap-backend.sh`); prints the next steps, with your role's ARN | ~1 min |
-| 2 | `terraform.tfvars` | you, locally | Copy `terraform/environments/sandbox/terraform.tfvars.example` and fill it in: `region`, `app_role_mode = "shared"`, `eks_admin_principal_arns` (your role, as `eks_up.sh` printed it), `github` (owner, repo and their numeric IDs from `https://api.github.com/repos/<owner>/<repo>`), `install_argocd = false` | ~5 min |
-| 3 | **First apply:** `terraform -chdir=terraform/environments/sandbox apply` | you, locally | The whole AWS layer: network, EKS with add-ons and 5 nodes (maxPods 30), RDS, S3, ECR, IAM, the Secrets Manager secrets (values generated, never in state), and GitHub's OIDC provider with `github-terraform` and `github-build`. No Argo CD yet | 20–25 min (EKS ~10, nodes ~4, RDS in parallel) |
+| 2 | `terraform.tfvars` | you, locally | Copy `terraform/environments/dev/terraform.tfvars.example` and fill it in: `region`, `app_role_mode = "shared"`, `eks_admin_principal_arns` (your role, as `eks_up.sh` printed it), `github` (owner, repo and their numeric IDs from `https://api.github.com/repos/<owner>/<repo>`), `install_argocd = false` | ~5 min |
+| 3 | **First apply:** `terraform -chdir=terraform/environments/dev apply` | you, locally | The whole AWS layer: network, EKS with add-ons and 5 nodes (maxPods 30), RDS, S3, ECR, IAM, the Secrets Manager secrets (values generated, never in state), and GitHub's OIDC provider with `github-terraform` and `github-build`. No Argo CD yet | 20–25 min (EKS ~10, nodes ~4, RDS in parallel) |
 | 4 | GitHub variables and the `build` environment | you, on GitHub | Repository variables (Settings > Secrets and variables > Actions > Variables): `AWS_ACCOUNT_ID`, `AWS_REGION`, `SANDBOX_ACTIVE=true`. An environment named `build` (Settings > Environments; once per repo). Optional: an environment named `terraform-plan`, for the plan on pull requests | ~5 min |
 | 5 | **images**, Run workflow on main | workflow | Builds the 5 images, runs their checks, scans them with Trivy, pushes them to ECR as `github-build`. Its summary shows the **image tag** | 15–25 min |
-| 6 | **Second apply:** in `terraform.tfvars` set `install_argocd = true`, `repo_url` and `image_tag` (from step 5); then `terraform -chdir=terraform/environments/sandbox apply` | you, locally | Argo CD and the root Application, with the account's facts | 3–5 min |
+| 6 | **Second apply:** in `terraform.tfvars` set `install_argocd = true`, `repo_url` and `image_tag` (from step 5); then `terraform -chdir=terraform/environments/dev apply` | you, locally | Argo CD and the root Application, with the account's facts | 3–5 min |
 | 7 | Sync | Argo CD | In waves: ESO, then platform-base (namespaces, the ClusterSecretStore, the ExternalSecrets, the `db-setup` Job), metrics-server/Argo Rollouts/monitoring, MLflow, then Airflow and our apps | 10–15 min (image pulls from ECR) |
 | 7a | Secrets | ESO | Each namespace gets only its keys (table below); `db-setup` creates the `mlflow` and `airflow` databases and users on RDS | ~1 min, inside step 7 |
 | 8 | `scripts/eks_ports.sh` | you, locally | Adds the kubeconfig context `log-anomaly-eks` if it's missing, then port-forwards Argo CD (8081), MLflow (5000), Airflow (8080), Grafana (3000), Prometheus (9090), the API (8000) and the monitor (8090) to 127.0.0.1. Passwords: `scripts/eks_ports.sh --passwords` | ~1 min |
@@ -144,7 +144,7 @@ The AWS jobs skip cleanly while `SANDBOX_ACTIVE` isn't `true`. `AWS_ACCOUNT_ID` 
 ## What runs where
 
 - **Terraform** ([terraform/](../terraform/)): `bootstrap-backend.sh` and one root,
-  `environments/sandbox`, both applied by you, wiring the modules `github-oidc`,
+  `environments/dev`, both applied by you, wiring the modules `github-oidc`,
   `network`, `eks`, `rds`, `storage`, `ecr`, `secrets`, `iam`, `argocd`.
   Validations refuse what the sandbox doesn't allow; `terraform test` checks them offline.
 - **Argo CD** syncs [deploy/argocd/apps/](../deploy/argocd/apps/) with `env=eks`: the same

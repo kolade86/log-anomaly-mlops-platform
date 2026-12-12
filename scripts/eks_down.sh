@@ -6,7 +6,7 @@
 #
 # 1. delete the root Application and wait until Argo CD has removed its apps (what they
 #    made: pods using RDS, any load balancer);
-# 2. terraform destroy (terraform/environments/sandbox: everything, GitHub's OIDC trust
+# 2. terraform destroy (terraform/environments/dev: everything, GitHub's OIDC trust
 #    included; buckets and repositories are emptied first, force_destroy);
 # 3. list anything still tagged project=log-anomaly, and count the instances left.
 # Leaves the Terraform state bucket (docs/runbook-eks.md says how to delete it).

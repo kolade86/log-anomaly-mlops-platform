@@ -1,4 +1,4 @@
-# The sandbox environment: one account, one cluster, everything in one root. Applied by
+# The dev environment (in the Pluralsight sandbox): one account, one cluster, one root. Applied by
 # you, locally (docs/runbook-eks.md), in two steps: install_argocd = false (the whole AWS
 # layer, GitHub's OIDC trust and ECR included), then, once the images workflow has pushed
 # the images, install_argocd = true (Argo CD and the root Application). Everything is
@@ -6,7 +6,7 @@
 
 locals {
   name           = "log-anomaly"
-  tags           = { project = "log-anomaly", environment = "sandbox", managed-by = "terraform" }
+  tags           = { project = "log-anomaly", environment = "dev", managed-by = "terraform" }
   secrets_prefix = "${local.name}/"
   # two zones EKS supports (by ID: zone names differ per account); not use1-az3
   az_ids = {

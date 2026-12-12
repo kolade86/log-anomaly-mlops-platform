@@ -7,7 +7,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 TF = ROOT / "terraform"
-SANDBOX = TF / "environments/sandbox"
+DEV = TF / "environments/dev"
 ACCOUNT_ID = re.compile(r"(?<![0-9a-f])[0-9]{12}(?![0-9a-f])")  # not inside a digest
 
 
@@ -16,7 +16,7 @@ def tf_text() -> str:
 
 
 def test_pod_identities_name_the_service_accounts_the_charts_use():
-    main = (SANDBOX / "main.tf").read_text()
+    main = (DEV / "main.tf").read_text()
     block = main[main.index("app_of = {") : main.index("}", main.index("app_of = {"))]
     app_of = dict(re.findall(r'"([a-z-]+/[a-z-]+)"\s*=\s*"([a-z]+)"', block))
     assert app_of == {
@@ -45,7 +45,7 @@ def test_pod_identities_name_the_service_accounts_the_charts_use():
 def test_ecr_repositories_are_our_images_and_the_workflow_builds_them_all():
     images = (ROOT / "scripts/lib/images.sh").read_text()
     names = re.findall(r'^\s+"([a-z]+)\|', images, re.M)
-    main = (SANDBOX / "main.tf").read_text()
+    main = (DEV / "main.tf").read_text()
     repos = re.search(r'for i in \[([^\]]+)\] : "\$\{local.name\}/\$\{i\}"', main).group(1)
     assert sorted(re.findall(r'"([a-z]+)"', repos)) == sorted(names)
     wf = yaml.safe_load((ROOT / ".github/workflows/images.yml").read_text())
@@ -57,13 +57,13 @@ def test_ecr_repositories_are_our_images_and_the_workflow_builds_them_all():
 def test_argocd_is_the_same_chart_and_values_on_kind_and_eks():
     kind_up = (ROOT / "scripts/kind_up.sh").read_text()
     kind_version = re.search(r"^ARGOCD_CHART_VERSION=(\S+)", kind_up, re.M).group(1)
-    variables = (SANDBOX / "variables.tf").read_text()
+    variables = (DEV / "variables.tf").read_text()
     eks_version = re.search(
         r'variable "argocd_chart_version" \{.*?default\s*=\s*"([^"]+)"', variables, re.S
     ).group(1)
     assert kind_version == eks_version
     assert "-f deploy/argocd/values.yaml" in kind_up
-    assert "deploy/argocd/values.yaml" in (SANDBOX / "main.tf").read_text()
+    assert "deploy/argocd/values.yaml" in (DEV / "main.tf").read_text()
     assert "deploy/argocd/root" in kind_up
 
 
@@ -128,15 +128,15 @@ def test_iam_roles_fit_the_sandbox_limit():
 def test_one_terraform_root_applied_locally():
     roots = sorted(p.parent.relative_to(TF).as_posix() for p in TF.rglob("versions.tf")
                    if "backend" in p.read_text())  # fmt: skip
-    assert roots == ["environments/sandbox"]
+    assert roots == ["environments/dev"]
     assert not (TF / "github-oidc").joinpath("main.tf").exists()
-    main = (SANDBOX / "main.tf").read_text()
+    main = (DEV / "main.tf").read_text()
     assert 'source = "../../modules/github-oidc"' in main
     assert not (ROOT / ".github/workflows/terraform-apply.yml").exists()
-    variables = (SANDBOX / "variables.tf").read_text()
+    variables = (DEV / "variables.tf").read_text()
     default = re.search(r'variable "install_argocd" \{.*?default\s*=\s*(\w+)', variables, re.S)
     assert default.group(1) == "false"  # the first apply leaves Argo CD out
-    example = (SANDBOX / "terraform.tfvars.example").read_text()
+    example = (DEV / "terraform.tfvars.example").read_text()
     for name in ("app_role_mode", "eks_admin_principal_arns", "github", "install_argocd",
                  "repo_url", "image_tag"):  # fmt: skip
         assert re.search(rf"^{name}\s*=", example, re.M), name
