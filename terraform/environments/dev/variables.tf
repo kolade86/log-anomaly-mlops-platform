@@ -42,11 +42,12 @@ variable "eks_public_access_cidrs" {
 }
 
 variable "eks_admin_principal_arns" {
-  description = "IAM principals made cluster admin: you (the identity that applies, as a role or user ARN; an assumed role's session ARN won't do). github-terraform is added automatically."
+  description = "IAM principals made cluster admin. Empty (the default): the identity running the apply (from the credentials: an assumed-role session counts as its role). Set it only to name other or extra admins, as role or user ARNs; then include yourself. github-terraform is added automatically."
   type        = list(string)
+  default     = []
   validation {
-    condition     = length(var.eks_admin_principal_arns) > 0 && alltrue([for a in var.eks_admin_principal_arns : can(regex("^arn:aws:iam::[0-9]{12}:(role|user)/", a))])
-    error_message = "Give at least one IAM role or user ARN (arn:aws:iam::<account-id>:role/<name>)."
+    condition     = alltrue([for a in var.eks_admin_principal_arns : can(regex("^arn:aws:iam::[0-9]{12}:(role|user)/", a))])
+    error_message = "IAM role or user ARNs only (arn:aws:iam::<account-id>:role/<name>), not an sts session ARN."
   }
 }
 

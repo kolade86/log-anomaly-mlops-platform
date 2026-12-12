@@ -38,11 +38,10 @@ if [ "$MODE" = data ]; then
 fi
 
 step "1 identity and region"
-ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 CALLER=$(aws sts get-caller-identity --query Arn --output text)
-# an assumed role's session ARN -> the role's ARN (what an EKS access entry needs)
-ME=$(sed -E 's#^arn:aws:sts::([0-9]+):assumed-role/([^/]+)/.*#arn:aws:iam::\1:role/\2#' <<<"$CALLER")
-echo "account <account-id> (${#ACCOUNT} digits), region $REGION, identity ${ME/$ACCOUNT/<account-id>}"
+# the kind of identity only: the account and the names stay off the screen
+kind=$(sed -E 's#^arn:aws:(sts|iam)::[0-9]+:([a-z-]+)/.*#\2#' <<<"$CALLER")
+echo "signed in (${kind}), region $REGION"
 
 step "2 state bucket (terraform/bootstrap-backend.sh)"
 bash terraform/bootstrap-backend.sh "$REGION"
@@ -51,16 +50,17 @@ step "3 next"
 cat <<MSG
 
 1. terraform/environments/dev/terraform.tfvars (from terraform.tfvars.example):
-     region                   = "$REGION"
-     eks_admin_principal_arns = ["$ME"]
-     github                   = { ... }   the numeric IDs: https://api.github.com/repos/<owner>/<repo>
-     install_argocd           = false
+     region          = "$REGION"
+     github          = { ... }   the numeric IDs: https://api.github.com/repos/<owner>/<repo>
+     install_argocd  = false
+   No account ID or ARN: the account comes from your credentials, and whoever applies
+   becomes the cluster admin (eks_admin_principal_arns only to add others).
 
 2. First apply (the AWS layer, GitHub's OIDC trust and ECR included; ~20-25 min):
      terraform -chdir=terraform/environments/dev apply
 
 3. GitHub (Settings > Secrets and variables > Actions > Variables):
-     AWS_ACCOUNT_ID = $ACCOUNT
+     AWS_ACCOUNT_ID = the output of: aws sts get-caller-identity --query Account --output text
      AWS_REGION     = $REGION
      SANDBOX_ACTIVE = true
    and an environment named "build" (Settings > Environments), if it doesn't exist.

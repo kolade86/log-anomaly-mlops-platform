@@ -34,8 +34,15 @@ locals {
 data "aws_caller_identity" "current" {}
 data "aws_partition" "current" {}
 
+# The identity running the apply, as an IAM ARN: an assumed-role session becomes its
+# role's ARN, a user stays a user ARN. The account comes only from the credentials.
 data "aws_iam_session_context" "current" {
   arn = data.aws_caller_identity.current.arn
+}
+
+locals {
+  # cluster admins: eks_admin_principal_arns, or (when empty) whoever applies
+  eks_admins = length(var.eks_admin_principal_arns) > 0 ? var.eks_admin_principal_arns : [data.aws_iam_session_context.current.issuer_arn]
 }
 
 # GitHub's OIDC provider and the two roles the workflows assume (terraform-plan's
@@ -82,10 +89,10 @@ module "eks" {
   name               = local.name
   kubernetes_version = var.kubernetes_version
   subnet_ids         = module.network.public_subnet_ids
-  # you (eks_admin_principal_arns: the identity that applies must be one, to install Argo
-  # CD), and github-terraform (the plan workflow reads the Argo CD releases)
-  # (its ARN from known parts: a for_each key must be known when planning)
-  admin_principal_arns = toset(concat(var.eks_admin_principal_arns, [
+  # you (local.eks_admins: by default the identity that applies, which needs it to
+  # install Argo CD), and github-terraform (the plan workflow reads the Argo CD
+  # releases; its ARN from known parts: a for_each key must be known when planning)
+  admin_principal_arns = toset(concat(local.eks_admins, [
     "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/${module.github_oidc.terraform_role_name}",
   ]))
   public_access_cidrs = var.eks_public_access_cidrs
@@ -165,11 +172,12 @@ module "argocd" {
 }
 
 # The identity that applies needs cluster admin to install Argo CD (no creator admin:
-# bootstrap_cluster_creator_admin_permissions = false). A warning, not an error: the
-# first apply doesn't need it.
+# bootstrap_cluster_creator_admin_permissions = false). Only possible to miss when
+# eks_admin_principal_arns is set without it. A warning, not an error: the first apply
+# doesn't need it.
 check "the_applier_is_a_cluster_admin" {
   assert {
-    condition     = contains(var.eks_admin_principal_arns, data.aws_iam_session_context.current.issuer_arn)
-    error_message = "The identity applying (${data.aws_iam_session_context.current.issuer_arn}) isn't in eks_admin_principal_arns: it can't install Argo CD (install_argocd = true) or use kubectl."
+    condition     = contains(local.eks_admins, data.aws_iam_session_context.current.issuer_arn)
+    error_message = "The identity applying isn't in eks_admin_principal_arns: it can't install Argo CD (install_argocd = true) or use kubectl. Leave the list empty to make it the admin."
   }
 }
