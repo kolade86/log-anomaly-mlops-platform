@@ -1,13 +1,19 @@
-# Apache Airflow on EKS. The images (ECR) and the environment variables (region, the
-# tasks' objectstore connection: S3 through Pod Identity, no keys; the repo URL) come from
-# the root Application's facts (deploy/argocd/apps/templates/apps.yaml); this file holds
-# what's fixed. The Secrets come from AWS Secrets Manager through ESO.
+# Apache Airflow on EKS. From Terraform (the Application's values,
+# deploy/argocd/applications): the image repositories (ECR) and the environment variables
+# (region, the tasks' objectstore connection: S3 through Pod Identity, no keys; the repo
+# URL). The image tags are here, in Git (scripts/set_image_tag.sh). The Secrets come from
+# AWS Secrets Manager through ESO (deploy/charts/airflow-secrets).
+defaultAirflowTag: "4165e88e2619"  # eks-image-tag
+images:
+  pod_template:  # the KubernetesExecutor's task pods (repository: from Terraform)
+    tag: "4165e88e2619"  # eks-image-tag
+
 config:
   logging:
-    # task logs to S3 (the airflow-logs bucket, from the facts): the task pod uploads
+    # task logs to S3 (the airflow-logs bucket, from Terraform): the task pod uploads
     # its log when it ends, and the API server reads it from there. Credentials: EKS Pod
     # Identity (airflow-worker and airflow-api-server); the connection only names the
-    # region (AIRFLOW_CONN_AWS_LOGS, also from the facts).
+    # region (AIRFLOW_CONN_AWS_LOGS, also from Terraform).
     remote_logging: "True"
     remote_log_conn_id: aws_logs
     delete_local_logs: "True"

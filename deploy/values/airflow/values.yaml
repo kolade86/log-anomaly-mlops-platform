@@ -1,14 +1,14 @@
 # Apache Airflow (official chart 1.22.0, kind and EKS) with the KubernetesExecutor: the scheduler,
 # the API server (UI, REST and execution API) and the DAG processor; every task runs in
-# its own pod. The metadata DB is the external Postgres (postgres.external, standing in
-# for RDS). Secrets come from scripts/kind_up.sh (from .env), never from Git.
+# its own pod. The metadata DB is the external Postgres (postgres.external: compose's on
+# kind, RDS on EKS). Secrets: kind, scripts/kind_up.sh (.env); EKS, ESO. Never Git.
 # Every task runs in its own pod on the training node, from the slim pipeline image
 # (docker/airflow/Dockerfile, target pipeline: the same Airflow version, minimal).
 
 airflowVersion: "3.4.0"
 # our image (the DAG baked in) is the default for every Airflow container; the task pods
 # use the slim pipeline image (images.pod_template). Repositories and tags: per
-# environment (kind.yaml; EKS: from ECR, through the root Application's facts).
+# environment (kind.yaml; EKS: tags in eks.yaml, the ECR repositories from Terraform).
 images:
   airflow:
     pullPolicy: IfNotPresent  # tags are immutable (a git SHA)
@@ -17,7 +17,7 @@ images:
 
 # what the tasks read: the objectstore connection and two variables (as in compose).
 # kind: the connection holds the object store's keys, so it comes from a Secret
-# (kind.yaml); EKS: it holds none (Pod Identity), so it's plain env, from the facts.
+# (kind.yaml); EKS: it holds none (Pod Identity), so it's plain env, from Terraform.
 env:
   - name: AIRFLOW_VAR_MLFLOW_TRACKING_URI
     value: http://mlflow.mlflow:5000
@@ -111,7 +111,7 @@ dagProcessor:
       limits: {cpu: 100m, memory: 64Mi}
 
 migrateDatabaseJob:
-  useHelmHooks: false  # Argo CD runs it as a sync-wave job instead of a Helm hook
+  useHelmHooks: false  # Argo CD runs it as a sync hook (below) instead of a Helm hook
   # migrate, then the pool the train task needs (one training run at a time), as
   # compose's airflow-init does; both are safe to repeat
   args:

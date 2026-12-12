@@ -165,18 +165,12 @@ variable "rds_storage_gb" {
   }
 }
 
-# --- Argo CD and the platform (install_argocd = true) ---------------------------------
+# --- the cluster layer (install_argocd = true) ---------------------------------------
 
 variable "install_argocd" {
-  description = "Install Argo CD and the root Application. false for the first apply (the AWS layer: the cluster must exist before the helm provider can reach it, and the images aren't in ECR yet); true for the second, once the images workflow has pushed them."
+  description = "Install the cluster layer: Argo CD, ESO, platform-base, kube-prometheus-stack, Argo Rollouts and the Applications (module cluster; versions in deploy/addons.yaml). false for the first apply (the AWS layer: the cluster must exist before the helm provider can reach it, and the images aren't in ECR yet); true for the second, once the images workflow has pushed them."
   type        = bool
   default     = false
-}
-
-variable "argocd_chart_version" {
-  description = "The argo-cd chart (the same as scripts/kind_up.sh)."
-  type        = string
-  default     = "10.20.9"
 }
 
 variable "repo_url" {
@@ -185,28 +179,12 @@ variable "repo_url" {
   default     = ""
   validation {
     condition     = !var.install_argocd || startswith(var.repo_url, "https://")
-    error_message = "repo_url (https://...) is required to install Argo CD."
+    error_message = "repo_url (https://...) is required to install the cluster layer."
   }
 }
 
 variable "target_revision" {
-  description = "The branch, tag or commit Argo CD syncs."
+  description = "The branch, tag or commit Argo CD syncs. The image tags it deploys are in Git (values-eks.yaml), never here."
   type        = string
   default     = "main"
-}
-
-variable "image_tag" {
-  description = "The tag of our images in ECR: the last commit that changed an image input. The images workflow prints it in its summary; locally, scripts/image_tag.sh on main gives the same."
-  type        = string
-  default     = ""
-  validation {
-    condition     = !var.install_argocd || can(regex("^[0-9a-f]{7,40}$", var.image_tag))
-    error_message = "image_tag (a git SHA) is required to install Argo CD."
-  }
-}
-
-variable "metrics_server_addon" {
-  description = "Use EKS's metrics-server add-on (false: Argo CD installs the metrics-server chart)."
-  type        = bool
-  default     = true
 }

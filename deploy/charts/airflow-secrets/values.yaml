@@ -1,0 +1,8 @@
+# Airflow's Secrets on EKS, from AWS Secrets Manager through ESO's ClusterSecretStore
+# (platform-base): the metadata DB (sync and async URIs, TLS required), the keys and the
+# admin password. The task pods get none of them (deploy/values/airflow/values.yaml,
+# podTemplate). store and prefix come from Terraform (the Application's values). On kind,
+# scripts/kind_up.sh creates the same Secrets from .env.
+store: ""
+prefix: ""  # e.g. log-anomaly/
+refreshInterval: 1h

@@ -1,13 +1,14 @@
 # The dev environment (in the Pluralsight sandbox): one account, one cluster, one root. Applied by
 # you, locally (docs/runbook-eks.md), in two steps: install_argocd = false (the whole AWS
 # layer, GitHub's OIDC trust and ECR included), then, once the images workflow has pushed
-# the images, install_argocd = true (Argo CD and the root Application). Everything is
-# tagged project=log-anomaly.
+# the images, install_argocd = true (the cluster layer: Argo CD, the add-ons and the
+# Applications; module "cluster"). Everything is tagged project=log-anomaly.
 
 locals {
   name           = "log-anomaly"
   tags           = { project = "log-anomaly", environment = "dev", managed-by = "terraform" }
   secrets_prefix = "${local.name}/"
+  secret_store   = "aws-secrets-manager" # ESO's ClusterSecretStore (platform-base)
   # two zones EKS supports (by ID: zone names differ per account); not use1-az3
   az_ids = {
     us-east-1 = ["use1-az1", "use1-az2"]
@@ -101,7 +102,7 @@ module "eks" {
   pod_identities      = local.pod_identities
   max_pods            = var.max_pods
   root_volume_gb      = var.node_volume_gb
-  addon_versions      = merge(var.addon_versions, var.metrics_server_addon ? {} : { metrics-server = null })
+  addon_versions      = var.addon_versions
   instance_tags       = local.tags
   node_groups = {
     platform = {
@@ -143,41 +144,52 @@ resource "aws_iam_role_policy" "eso_rds_master" {
   })
 }
 
-module "argocd" {
-  source          = "../../modules/argocd"
+# The cluster layer (install_argocd = true): Argo CD, ESO, platform-base, the add-ons and
+# the Applications. Argo CD deploys what CI builds; everything else is installed here.
+module "cluster" {
+  source          = "../../modules/cluster"
   count           = var.install_argocd ? 1 : 0
-  chart_version   = var.argocd_chart_version
-  values_file     = "${local.repo_root}/deploy/argocd/values.yaml"
-  root_chart      = "${local.repo_root}/deploy/argocd/root"
+  deploy_dir      = "${local.repo_root}/deploy"
   repo_url        = var.repo_url
   target_revision = var.target_revision
+  platform_values = {
+    external = { postgres = { externalName = module.rds.endpoint } }
+    externalSecrets = {
+      store  = local.secret_store
+      region = var.region
+      prefix = local.secrets_prefix
+    }
+  }
+  # only what Git can't know; never the image tag (Git: values-eks.yaml)
   facts = {
-    region      = var.region
-    ecrRegistry = module.ecr.registry
-    imageTag    = var.image_tag
-    rdsEndpoint = module.rds.endpoint
-    # ESO reads it (the rds-master ExternalSecret); the others have fixed names under
-    # secretsPrefix
-    rdsMasterSecretArn = module.rds.master_secret_arn
-    secretsPrefix      = local.secrets_prefix
+    region          = var.region
+    ecrRegistry     = module.ecr.registry
+    secretStore     = local.secret_store
+    secretsPrefix   = local.secrets_prefix
+    rdsMasterSecret = module.rds.master_secret_arn # db-setup's ExternalSecret (named by RDS)
     buckets = {
       dvc         = module.storage.bucket_names["dvc"]
       mlflow      = module.storage.bucket_names["mlflow"]
       capture     = module.storage.bucket_names["capture"]
       airflowLogs = module.storage.bucket_names["airflow-logs"]
     }
-    metricsServerAddon = var.metrics_server_addon
   }
   depends_on = [module.eks, module.secrets, aws_iam_role_policy.eso_rds_master]
 }
 
-# The identity that applies needs cluster admin to install Argo CD (no creator admin:
+# Argo CD's release keeps its place in the state (it was module.argocd)
+moved {
+  from = module.argocd
+  to   = module.cluster
+}
+
+# The identity that applies needs cluster admin to install the cluster layer (no creator admin:
 # bootstrap_cluster_creator_admin_permissions = false). Only possible to miss when
 # eks_admin_principal_arns is set without it. A warning, not an error: the first apply
 # doesn't need it.
 check "the_applier_is_a_cluster_admin" {
   assert {
     condition     = contains(local.eks_admins, data.aws_iam_session_context.current.issuer_arn)
-    error_message = "The identity applying isn't in eks_admin_principal_arns: it can't install Argo CD (install_argocd = true) or use kubectl. Leave the list empty to make it the admin."
+    error_message = "The identity applying isn't in eks_admin_principal_arns: it can't install the cluster layer (install_argocd = true) or use kubectl. Leave the list empty to make it the admin."
   }
 }

@@ -1,0 +1,125 @@
+{{- $repo := required "repoURL is required (the bootstrap sets it)" .Values.repoURL }}
+{{- $rev := .Values.targetRevision | quote }}
+{{- $env := .Values.env }}
+{{- if not (has $env (list "kind" "eks")) }}{{ fail "env: kind or eks" }}{{ end }}
+{{- $f := .Values.facts }}
+{{- /* EKS: what Git can't know, from Terraform (empty on kind) */}}
+{{- $apps := dict }}
+{{- $mlflow := dict }}
+{{- $airflow := dict }}
+{{- $secrets := dict }}
+{{- if eq $env "eks" }}
+{{- $reg := required "facts.ecrRegistry is required" $f.ecrRegistry }}
+{{- $region := required "facts.region is required" $f.region }}
+{{- $b := required "facts.buckets is required" $f.buckets }}
+{{- $secrets = dict "store" (required "facts.secretStore is required" $f.secretStore)
+      "prefix" (required "facts.secretsPrefix is required" $f.secretsPrefix) }}
+{{- $apps = dict "imageRegistry" (printf "%s/" $reg) "region" $region
+      "captureBucket" $b.capture "dvcBucket" $b.dvc }}
+{{- $mlflow = dict "image" (dict "repository" (printf "%s/log-anomaly/mlflow" $reg))
+      "artifactsDestination" (printf "s3://%s" $b.mlflow) "region" $region
+      "externalSecrets" (merge (dict "rdsMasterSecret" (required "facts.rdsMasterSecret is required" $f.rdsMasterSecret)) $secrets) }}
+{{- $airflow = dict
+      "defaultAirflowRepository" (printf "%s/log-anomaly/airflow" $reg)
+      "images" (dict "pod_template" (dict "repository" (printf "%s/log-anomaly/pipeline" $reg)))
+      "config" (dict "logging" (dict "remote_base_log_folder" (printf "s3://%s/logs" $b.airflowLogs)))
+      "env" (list
+        (dict "name" "AIRFLOW_VAR_MLFLOW_TRACKING_URI" "value" "http://mlflow.mlflow:5000")
+        (dict "name" "AWS_DEFAULT_REGION" "value" $region)
+        (dict "name" "AIRFLOW_CONN_AWS_LOGS" "value" (printf "{\"conn_type\": \"aws\", \"extra\": {\"region_name\": \"%s\"}}" $region))
+        (dict "name" "AIRFLOW_CONN_OBJECTSTORE" "value" (printf "{\"conn_type\": \"aws\", \"extra\": {\"region_name\": \"%s\", \"dvc_url\": \"s3://%s\"}}" $region $b.dvc))
+        (dict "name" "AIRFLOW_VAR_PIPELINE_REPO_URL" "value" $repo)) }}
+{{- end }}
+# log-anomaly: the API and the monitor (with their ServiceMonitors), and our Prometheus
+# rules and Grafana dashboards (monitoring/, into the monitoring namespace). No Secret on
+# EKS: S3 through Pod Identity.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: log-anomaly
+  namespace: argocd
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: default
+  sources:
+    - repoURL: {{ $repo }}
+      targetRevision: {{ $rev }}
+      path: deploy/charts/log-anomaly
+      helm:
+        releaseName: log-anomaly
+        valueFiles: [values-{{ $env }}.yaml]
+        {{- with $apps }}
+        valuesObject: {{- toYaml . | nindent 10 }}
+        {{- end }}
+    - repoURL: {{ $repo }}
+      targetRevision: {{ $rev }}
+      path: monitoring
+      helm:
+        releaseName: log-anomaly-monitoring
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: log-anomaly
+  syncPolicy: {{- toYaml .Values.syncPolicy | nindent 4 }}
+---
+# mlflow: the tracking server and registry (our chart); on EKS also its ExternalSecrets
+# and the db-setup Job (the mlflow and airflow databases on RDS).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: mlflow
+  namespace: argocd
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: default
+  source:
+    repoURL: {{ $repo }}
+    targetRevision: {{ $rev }}
+    path: deploy/charts/mlflow
+    helm:
+      releaseName: mlflow
+      valueFiles: [values-{{ $env }}.yaml]
+      {{- with $mlflow }}
+      valuesObject: {{- toYaml . | nindent 8 }}
+      {{- end }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: mlflow
+  syncPolicy: {{- toYaml .Values.syncPolicy | nindent 4 }}
+---
+# airflow: the official chart with our values; on EKS also its ExternalSecrets
+# (deploy/charts/airflow-secrets).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: airflow
+  namespace: argocd
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: default
+  sources:
+    - repoURL: {{ .Values.airflowChart.repoURL }}
+      chart: {{ .Values.airflowChart.chart }}
+      targetRevision: {{ .Values.airflowChart.version }}
+      helm:
+        releaseName: airflow
+        valueFiles:  # shared, then this environment's differences
+          - $values/deploy/values/airflow/values.yaml
+          - $values/deploy/values/airflow/{{ $env }}.yaml
+        {{- with $airflow }}
+        valuesObject: {{- toYaml . | nindent 10 }}
+        {{- end }}
+    - repoURL: {{ $repo }}
+      targetRevision: {{ $rev }}
+      ref: values
+    {{- if eq $env "eks" }}
+    - repoURL: {{ $repo }}
+      targetRevision: {{ $rev }}
+      path: deploy/charts/airflow-secrets
+      helm:
+        releaseName: airflow-secrets
+        valuesObject: {{- toYaml $secrets | nindent 10 }}
+    {{- end }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: airflow
+  syncPolicy: {{- toYaml .Values.syncPolicy | nindent 4 }}

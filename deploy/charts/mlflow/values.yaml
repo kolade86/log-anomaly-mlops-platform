@@ -1,6 +1,6 @@
 image:
   repository: log-anomaly/mlflow
-  tag: ""  # set per environment
+  tag: ""  # set per environment, in Git: values-<env>.yaml
   pullPolicy: IfNotPresent
 
 # Two server workers and no job runner (MLflow's huey consumers): the job runner, four
@@ -10,7 +10,7 @@ jobExecution: false
 
 # The server proxies artifacts, so clients never need storage credentials.
 # kind: SeaweedFS at an endpoint (keys in the secret); EKS: the account's bucket (from
-# the root Application's facts), through EKS Pod Identity (no endpoint, no keys).
+# Terraform), through EKS Pod Identity (no endpoint, no keys).
 artifactsDestination: s3://mlflow
 s3EndpointUrl: http://objectstore.external:8333
 region: us-east-1  # boto3 needs one, even for SeaweedFS
@@ -27,8 +27,30 @@ allowedHosts:
 
 # MLFLOW_BACKEND_STORE_URI, plus AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY on kind
 # (kind: created by scripts/kind_up.sh from .env; EKS: an ExternalSecret from Secrets
-# Manager, in platform-base)
+# Manager, below)
 secretName: mlflow
+
+# EKS: this chart's Secrets from AWS Secrets Manager, through ESO's ClusterSecretStore.
+# store, prefix and the RDS master user's secret come from Terraform (the Application's
+# values). kind: off (scripts/kind_up.sh creates the Secrets from .env).
+externalSecrets:
+  enabled: false
+  store: ""
+  prefix: ""           # e.g. log-anomaly/
+  rdsMasterSecret: ""  # the RDS master user's secret (ARN), managed by RDS
+  refreshInterval: 1h
+
+# EKS: RDS has only its master user. This Job (an Argo CD sync hook, repeatable: it
+# changes nothing the second time) creates the mlflow and airflow roles and databases and
+# sets their passwords, from rds-master and db-app-passwords (ExternalSecrets above). On
+# kind, compose's postgres init script does this.
+dbSetup:
+  enabled: false
+  image: postgres:18.7-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
+  databases: [mlflow, airflow]
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {cpu: 500m, memory: 128Mi}
 
 priorityClassName: log-anomaly-platform
 podSecurityContext:

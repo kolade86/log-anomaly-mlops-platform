@@ -1,0 +1,43 @@
+# The cluster's add-ons: third-party charts the bootstrap installs with Helm, pinned here
+# once. Terraform installs them on EKS (terraform/modules/cluster), scripts/kind_up.sh on
+# kind. Argo CD installs none of them: it deploys only what CI builds (the Applications in
+# deploy/argocd/applications).
+#
+# The key is the Helm release name. Values: deploy/values/<name>/values.yaml, then
+# <env>.yaml if there is one.
+# envs: where it's installed (EKS runs metrics-server as a managed add-on instead).
+
+argocd:
+  repo: https://argoproj.github.io/argo-helm
+  chart: argo-cd
+  version: 10.20.9
+  namespace: argocd
+  envs: [kind, eks]
+
+external-secrets:  # EKS only: kind's Secrets come from .env
+  repo: https://charts.external-secrets.io
+  chart: external-secrets
+  version: 2.15.0
+  namespace: external-secrets
+  envs: [eks]
+
+kube-prometheus-stack:
+  repo: https://prometheus-community.github.io/helm-charts
+  chart: kube-prometheus-stack
+  version: 96.2.0
+  namespace: monitoring  # created by platform-base
+  envs: [kind, eks]
+
+argo-rollouts:
+  repo: https://argoproj.github.io/argo-helm
+  chart: argo-rollouts
+  version: 2.43.12
+  namespace: argo-rollouts
+  envs: [kind, eks]
+
+metrics-server:
+  repo: https://kubernetes-sigs.github.io/metrics-server
+  chart: metrics-server
+  version: 3.14.0
+  namespace: kube-system
+  envs: [kind]

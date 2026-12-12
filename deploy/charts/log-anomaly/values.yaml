@@ -1,6 +1,6 @@
 # Our images: <imageRegistry><image>:<imageTag>. The tag is the git SHA they were built
-# from; set per environment (kind: values-kind.yaml; EKS: the root Application's facts,
-# with imageRegistry = the ECR registry).
+# from, set in Git per environment (values-<env>.yaml); on EKS, Terraform sets
+# imageRegistry (the ECR registry) and never the tag.
 imageRegistry: ""
 imageTag: ""
 mlflowTrackingUri: http://mlflow.mlflow.svc:5000

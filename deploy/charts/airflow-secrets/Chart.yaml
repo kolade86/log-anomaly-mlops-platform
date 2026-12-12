@@ -1,0 +1,5 @@
+apiVersion: v2
+name: airflow-secrets
+description: EKS only - Airflow's Secrets from AWS Secrets Manager (ExternalSecrets), deployed with the airflow Application next to the official chart.
+type: application
+version: 0.1.0

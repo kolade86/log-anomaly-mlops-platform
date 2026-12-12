@@ -1,5 +1,5 @@
 apiVersion: v2
 name: platform-base
-description: What the platform needs before any app - the external services (RDS and S3 stand-ins) and the priority classes.
+description: What every app relies on, installed by the bootstrap (Terraform or kind_up.sh) - the namespaces, the priority classes, the external services and, on EKS, the ClusterSecretStore.
 type: application
 version: 0.1.0

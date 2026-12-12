@@ -377,7 +377,7 @@ in compose, standing in for S3 and RDS. Needs kind, kubectl and Helm.
 
 ```bash
 scripts/kind_up.sh --wait          # compose objectstore + postgres, the cluster, our images,
-                                   # the Secrets (from .env), Argo CD, then the root app;
+                                   # Argo CD, the Secrets (.env), the add-ons, then the Applications;
                                    # waits until every Application is Synced and Healthy
                                    # (about 11 min from scratch, 7 of them loading images)
 scripts/kind_ports.sh              # port-forwards the UIs to 127.0.0.1 (Ctrl-C stops them;
@@ -402,17 +402,20 @@ scripts/kind_down.sh               # deletes the cluster only; the registry, run
   reserves the rest of the laptop, leaving a t3.medium's allocatable (3,309 Mi, 1.93
   CPU), so a pod that wouldn't fit on EKS stays Pending here too.
   ([deploy/kind/gen_config.py](deploy/kind/gen_config.py))
-- **GitOps.** `kind_up.sh` installs only Argo CD and one root Application
-  ([deploy/argocd/root/](deploy/argocd/root/), rendering
-  [deploy/argocd/apps/](deploy/argocd/apps/)); Argo CD installs the rest in sync waves
-  and keeps it as Git says (prune, self-heal): Argo Rollouts, metrics-server, a lean
-  kube-prometheus-stack (our rules as PrometheusRules, our dashboards, ServiceMonitors for
-  the API and the monitor), MLflow ([our chart](deploy/charts/mlflow/), 2 workers, no job
-  runner), Airflow (the official chart, KubernetesExecutor) and our apps
+- **GitOps: Argo CD deploys what CI builds; the bootstrap installs everything else.**
+  `kind_up.sh` (Terraform on EKS) installs, with Helm: Argo CD, `platform-base` (the
+  namespaces, priority classes and external services), metrics-server, a lean
+  kube-prometheus-stack and Argo Rollouts (charts pinned once, in
+  [deploy/addons.yaml](deploy/addons.yaml)), then three Argo CD Applications
+  ([deploy/argocd/applications/](deploy/argocd/applications/)). Argo CD keeps those as
+  Git says (prune, self-heal): `log-anomaly`
   ([deploy/charts/log-anomaly/](deploy/charts/log-anomaly/): the API pinned to a model
-  version, the monitor). Every chart and third-party image is pinned (images by digest).
-- **No secrets in Git.** `kind_up.sh` creates the Kubernetes Secrets from `.env`, and puts
-  the repo URL into the root app (on EKS: Secrets Manager and External Secrets, stage 9).
+  version, the monitor, their ServiceMonitors, plus our rules and dashboards), `mlflow`
+  ([our chart](deploy/charts/mlflow/), 2 workers, no job runner) and `airflow` (the
+  official chart, KubernetesExecutor). Every chart and third-party image is pinned (images
+  by digest).
+- **No secrets in Git.** `kind_up.sh` creates the Kubernetes Secrets from `.env`, and gives
+  the Applications the repo URL (on EKS: Secrets Manager and External Secrets).
 - **The external services** are `postgres.external` and `objectstore.external`
   (ExternalName Services); the compose containers join kind's Docker network.
 - **Our images** are built from the commit that last changed an image input and loaded

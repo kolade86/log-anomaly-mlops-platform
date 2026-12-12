@@ -53,6 +53,11 @@ output "expected_node_allocatable_memory_mib" {
   value       = floor((3943368 - (255 + 11 * var.max_pods + 100) * 1024) / 1024)
 }
 
+output "cluster_addon_versions" {
+  description = "The cluster's add-on charts (deploy/addons.yaml), once installed."
+  value       = var.install_argocd ? module.cluster[0].addon_versions : {}
+}
+
 output "kubernetes_version" {
   value = var.kubernetes_version
 }
@@ -84,6 +89,5 @@ output "applied_inputs" {
     install_argocd           = var.install_argocd
     repo_url                 = var.repo_url
     target_revision          = var.target_revision
-    image_tag                = var.image_tag
   }
 }

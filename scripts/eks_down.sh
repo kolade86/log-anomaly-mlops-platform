@@ -4,8 +4,8 @@
 #
 #   scripts/eks_down.sh [--yes]
 #
-# 1. delete the root Application and wait until Argo CD has removed its apps (what they
-#    made: pods using RDS, any load balancer);
+# 1. delete the Argo CD Applications and wait until Argo CD has removed what they deployed
+#    (pods using RDS, any load balancer), while Argo CD still runs;
 # 2. terraform destroy (terraform/environments/dev: everything, GitHub's OIDC trust
 #    included; buckets and repositories are emptied first, force_destroy);
 # 3. list anything still tagged project=log-anomaly, and count the instances left.
@@ -22,13 +22,13 @@ export AWS_REGION=$REGION AWS_DEFAULT_REGION=$REGION
 ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 STATE_BUCKET="log-anomaly-$ACCOUNT-tfstate"
 
-step "1 the root Application"
+step "1 the Argo CD Applications"
 clusters=$(aws eks list-clusters --query clusters --output text)
 if grep -qx log-anomaly <<<"$(tr '\t' '\n' <<<"$clusters")"; then
   find_kubectl
   aws eks update-kubeconfig --name log-anomaly --region "$REGION" --alias "$CONTEXT" >/dev/null
-  if kubectl -n argocd get applications.argoproj.io root >/dev/null 2>&1; then
-    kubectl -n argocd delete applications.argoproj.io root --wait=false
+  if [ -n "$(kubectl -n argocd get applications.argoproj.io --no-headers 2>/dev/null)" ]; then
+    kubectl -n argocd delete applications.argoproj.io --all --wait=false
     waited=0
     until [ -z "$(kubectl -n argocd get applications.argoproj.io --no-headers 2>/dev/null)" ]; do
       if [ "$waited" -ge 900 ]; then
@@ -38,9 +38,9 @@ if grep -qx log-anomaly <<<"$(tr '\t' '\n' <<<"$clusters")"; then
       fi
       sleep 15; waited=$((waited + 15))
     done
-    echo "root Application gone after ${waited} s"
+    echo "Applications gone after ${waited} s"
   else
-    echo "no root Application"
+    echo "no Applications"
   fi
 else
   echo "no cluster"

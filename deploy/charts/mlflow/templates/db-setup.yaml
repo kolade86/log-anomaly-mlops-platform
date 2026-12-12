@@ -4,10 +4,10 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: db-setup
-  namespace: external
   annotations:
-    # an Argo CD sync hook: it runs on every sync of this app, before the apps of later
-    # waves (MLflow, Airflow) start, and is replaced by the next run
+    # an Argo CD sync hook: it runs on every sync of this app and is replaced by the next
+    # run (a plain Job couldn't change: its pod template is immutable). Its pod waits for
+    # the two Secrets below (ESO, same sync); MLflow and Airflow retry until it's done.
     argocd.argoproj.io/hook: Sync
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
 spec:

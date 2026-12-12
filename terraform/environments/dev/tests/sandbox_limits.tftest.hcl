@@ -56,7 +56,6 @@ variables {
   region                   = "us-east-1"
   repo_url                 = ""
   target_revision          = "main"
-  image_tag                = ""
 }
 
 run "defaults_are_within_the_sandbox" {
@@ -134,25 +133,31 @@ run "refuses_a_malformed_cidr" {
   expect_failures = [var.eks_public_access_cidrs]
 }
 
-run "argocd_needs_an_image_tag" {
+run "the_cluster_layer_needs_a_repo_url" {
   command = plan
   variables {
     install_argocd = true
-    repo_url       = "https://example.invalid/repo.git"
   }
-  expect_failures = [var.image_tag]
+  expect_failures = [var.repo_url]
 }
 
-run "argocd_install_plans" {
+run "the_cluster_layer_plans_without_an_image_tag" {
   command = plan
   variables {
     install_argocd = true
     repo_url       = "https://example.invalid/repo.git"
-    image_tag      = "0123456789ab"
   }
   assert {
-    condition     = length(module.argocd) == 1
-    error_message = "install_argocd: the argocd module is planned."
+    condition     = length(module.cluster) == 1
+    error_message = "install_argocd: the cluster module is planned."
+  }
+  assert {
+    condition     = join(",", module.cluster[0].fact_names) == "buckets,ecrRegistry,rdsMasterSecret,region,secretStore,secretsPrefix"
+    error_message = "The Applications get only what Git can't know from Terraform; never an image tag (it's in Git)."
+  }
+  assert {
+    condition     = join(",", keys(module.cluster[0].addon_versions)) == "argo-rollouts,argocd,external-secrets,kube-prometheus-stack"
+    error_message = "EKS: Argo CD, Argo Rollouts, ESO and kube-prometheus-stack (metrics-server is an EKS add-on)."
   }
 }
 

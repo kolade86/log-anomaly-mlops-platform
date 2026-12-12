@@ -27,12 +27,42 @@ def assert_no_account_ids(paths):
 
 def test_every_chart_has_eks_values():
     for chart in ("platform-base", "mlflow", "log-anomaly"):
-        assert (ROOT / f"deploy/charts/{chart}/values-eks.yaml").is_file(), chart
-    for app in ("airflow", "argo-rollouts", "kube-prometheus-stack", "metrics-server"):
+        for env in ("kind", "eks"):
+            assert (ROOT / f"deploy/charts/{chart}/values-{env}.yaml").is_file(), (chart, env)
+    for app in ("airflow", "argo-rollouts", "kube-prometheus-stack"):
         for f in ("values.yaml", "kind.yaml", "eks.yaml"):
             assert (ROOT / f"deploy/values/{app}/{f}").is_file(), f"{app}/{f}"
     for f in ("values.yaml", "eks.yaml"):  # ESO: EKS only (kind has no Secrets Manager)
         assert (ROOT / f"deploy/values/external-secrets/{f}").is_file(), f
+    # every add-on in deploy/addons.yaml has its values
+    for name in yaml.safe_load((ROOT / "deploy/addons.yaml").read_text()):
+        assert (ROOT / f"deploy/values/{name}/values.yaml").is_file(), name
+
+
+EKS_TAGGED = [
+    ROOT / "deploy/charts/log-anomaly/values-eks.yaml",
+    ROOT / "deploy/charts/mlflow/values-eks.yaml",
+    ROOT / "deploy/values/airflow/eks.yaml",
+]
+
+
+def test_every_eks_image_tag_is_in_git_and_the_same_commit():
+    # scripts/set_image_tag.sh writes them; Terraform never passes one
+    tags = []
+    for path in EKS_TAGGED:
+        tags += re.findall(r'"([0-9a-f]{7,40})"\s*# eks-image-tag', path.read_text())
+    assert len(tags) == 4, tags  # log-anomaly, mlflow, airflow and the task pods
+    assert len(set(tags)) == 1, tags
+    script = (ROOT / "scripts/set_image_tag.sh").read_text()
+    for path in EKS_TAGGED:
+        assert path.relative_to(ROOT).as_posix() in script
+
+
+def test_no_app_of_apps_and_no_sync_waves():
+    assert not (ROOT / "deploy/argocd/apps").exists()
+    assert not (ROOT / "deploy/argocd/root").exists()
+    for path in [*(ROOT / "deploy").rglob("*.yaml"), *(ROOT / "deploy").rglob("*.tpl")]:
+        assert "sync-wave" not in path.read_text(), path
 
 
 def test_task_pods_get_no_database_credentials_on_eks():

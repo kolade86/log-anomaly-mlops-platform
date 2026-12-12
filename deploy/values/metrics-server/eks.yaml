@@ -1,3 +1,0 @@
-# metrics-server on EKS: only when EKS's metrics-server add-on isn't used (Terraform's
-# metrics_server_addon = false); then this chart runs with no differences.
-{}

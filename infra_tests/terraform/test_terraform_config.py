@@ -67,17 +67,34 @@ def test_ecr_repositories_are_our_images():
     assert sorted(re.findall(r'"([a-z]+)"', repos)) == sorted(names)
 
 
-def test_argocd_is_the_same_chart_and_values_on_kind_and_eks():
+def test_terraform_and_kind_install_the_same_addons_from_one_pin_list():
+    # deploy/addons.yaml pins every add-on once; Terraform (EKS) and kind_up.sh (kind) read it
+    addons = yaml.safe_load((ROOT / "deploy/addons.yaml").read_text())
+    assert set(addons) == {"argocd", "external-secrets", "kube-prometheus-stack",
+                           "argo-rollouts", "metrics-server"}  # fmt: skip
+    assert addons["metrics-server"]["envs"] == ["kind"]  # EKS: the managed add-on
+    assert addons["external-secrets"]["envs"] == ["eks"]
+    cluster = (TF / "modules/cluster/main.tf").read_text()
+    assert 'file("${var.deploy_dir}/addons.yaml")' in cluster
+    for name in ("argocd", "external-secrets", "kube-prometheus-stack", "argo-rollouts"):
+        assert f'local.addons["{name}"].version' in cluster, name
     kind_up = (ROOT / "scripts/kind_up.sh").read_text()
-    kind_version = re.search(r"^ARGOCD_CHART_VERSION=(\S+)", kind_up, re.M).group(1)
+    assert "deploy/addons.yaml" in kind_up
+    assert "deploy/argocd/applications" in kind_up
+    assert '"${var.deploy_dir}/argocd/applications"' in cluster
+    for name in ("argocd", "metrics-server", "kube-prometheus-stack", "argo-rollouts"):
+        assert name in kind_up, name
+    # no version pinned anywhere else
+    assert not re.search(r"version\s*=\s*\"\d", cluster)
+    assert "ARGOCD_CHART_VERSION" not in kind_up
+
+
+def test_terraform_never_passes_an_image_tag():
     variables = (DEV / "variables.tf").read_text()
-    eks_version = re.search(
-        r'variable "argocd_chart_version" \{.*?default\s*=\s*"([^"]+)"', variables, re.S
-    ).group(1)
-    assert kind_version == eks_version
-    assert "-f deploy/argocd/values.yaml" in kind_up
-    assert "deploy/argocd/values.yaml" in (DEV / "main.tf").read_text()
-    assert "deploy/argocd/root" in kind_up
+    assert 'variable "image_tag"' not in variables
+    main = (DEV / "main.tf").read_text()
+    facts = main[main.index("  facts = {") : main.index("depends_on", main.index("  facts = {"))]
+    assert "tag" not in facts.lower()
 
 
 def test_terraform_avoids_what_the_sandbox_forbids():
@@ -116,8 +133,9 @@ def test_one_terraform_root_applied_locally():
     default = re.search(r'variable "install_argocd" \{.*?default\s*=\s*(\w+)', variables, re.S)
     assert default.group(1) == "false"  # the first apply leaves Argo CD out
     example = (DEV / "terraform.tfvars.example").read_text()
-    for name in ("app_role_mode", "github", "install_argocd", "repo_url", "image_tag"):
+    for name in ("app_role_mode", "github", "install_argocd", "repo_url"):
         assert re.search(rf"^{name}\s*=", example, re.M), name
+    assert not re.search(r"^image_tag\s*=", example, re.M)
 
 
 def test_no_terraform_input_names_the_account():
