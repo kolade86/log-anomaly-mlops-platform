@@ -67,6 +67,14 @@ def test_ecr_repositories_are_our_images():
     assert sorted(re.findall(r'"([a-z]+)"', repos)) == sorted(names)
 
 
+def test_ecr_lifecycle_counts_only_tagged_images():
+    """The SBOM referrers are untagged: ECR expires them with their image; a count over
+    "any" would let them take places among the 10 and expire an SBOM before its image."""
+    ecr = (TF / "modules/ecr/main.tf").read_text()
+    assert 'tagStatus      = "tagged"' in ecr and 'tagPatternList = ["*"]' in ecr
+    assert '"any"' not in ecr
+
+
 def test_terraform_and_kind_install_the_same_addons_from_one_pin_list():
     # deploy/addons.yaml pins every add-on once; Terraform (EKS) and kind_up.sh (kind) read it
     addons = yaml.safe_load((ROOT / "deploy/addons.yaml").read_text())

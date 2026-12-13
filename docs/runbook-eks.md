@@ -64,7 +64,7 @@ Times in **bold** were measured in session 1 (12 Dec 2026); the others are estim
 | 3 | **First apply** (`install_argocd = false`): `terraform -chdir=terraform/environments/dev apply` | you, locally | The whole AWS layer: network, EKS with add-ons and 5 nodes (maxPods 30), RDS, S3, ECR, IAM, the Secrets Manager secrets (values generated, never in state), the SNS topic and its email subscription, and GitHub's OIDC provider with `github-terraform` and `github-build`. No Argo CD yet | **~20 min** (EKS ~10, nodes ~4, RDS in parallel) |
 | 4 | **Confirm the alerts subscription** | you, by email | AWS mails `alert_email` "AWS Notification - Subscription Confirmation": click *Confirm subscription*. Until then the subscription is "pending confirmation" and nothing is mailed. Check: `aws sns list-subscriptions-by-topic --topic-arn "$(terraform -chdir=terraform/environments/dev output -raw alerts_topic_arn)"` (a `SubscriptionArn` that isn't `PendingConfirmation`) | ~1 min |
 | 5 | **Set `AWS_ACCOUNT_ID`** (and `AWS_REGION`) | you, on GitHub | Repository variables (Settings > Secrets and variables > Actions > Variables): `AWS_ACCOUNT_ID` (`aws sts get-caller-identity --query Account --output text`: the only place the account ID is written down), `AWS_REGION`. A set `AWS_ACCOUNT_ID` is what turns the workflows' AWS steps on | ~2 min |
-| 6 | **images**: Run workflow on main | workflow | For each of the 5 images: hadolint, build, its checks, Trivy, a Syft SBOM; then push to ECR as `github-build`, sign with Cosign (keyless) and attach the SBOM; then **commit the tag** to `values-eks.yaml` and the Airflow values on main (`[skip ci]`, as github-actions[bot]). Pull main afterwards | **3 min 38 s** (layers cached; a cold build takes longer) |
+| 6 | **images**: Run workflow on main | workflow | For each of the 5 images: hadolint, build, its checks, Trivy, a Syft SBOM; then push to ECR as `github-build`, sign with Cosign (keyless), attach the SBOM to the image in ECR (ORAS) and attest its sha256 (Cosign); then **commit the tag** to `values-eks.yaml` and the Airflow values on main (`[skip ci]`, as github-actions[bot]). Pull main afterwards | **3 min 38 s** (layers cached; a cold build takes longer) |
 | 7 | **Second apply** (`install_argocd = true` in `terraform.tfvars`): `terraform -chdir=terraform/environments/dev apply` | you, locally | In order: Argo CD, ESO, `platform-base`, kube-prometheus-stack (Alertmanager's SNS receiver gets the topic and region from Terraform), and Argo Rollouts, then the three Applications (with what Git can't know: registry, buckets, region, secret names) | 10–15 min |
 | 8 | Sync | Argo CD | The 3 Applications, `log-anomaly`, `mlflow` and `airflow`, side by side (no waves). ESO syncs each namespace's secrets, and `db-setup` (a sync hook in `mlflow`) creates the `mlflow` and `airflow` databases and users on RDS; MLflow's and Airflow's migrations retry until it has | **ESO and `db-setup`: under 2 min after the apply**; all Synced/Healthy: 5–10 min (image pulls from ECR) |
 | 9 | **Remove the previous account's kubeconfig entries** (once per new account) | you, locally | The context `log-anomaly-eks` keeps its name across accounts, but its cluster entry names the old account's cluster ("no such host"). `scripts/eks_ports.sh` now refreshes it on every run, but the old cluster and user entries stay behind; remove them (`kubectl config get-users` needs kubectl 1.26+):<br>`kubectl config delete-context log-anomaly-eks`<br>`kubectl config get-clusters \| grep ':cluster/log-anomaly$' \| xargs -r -n1 kubectl config delete-cluster`<br>`kubectl config get-users \| grep ':cluster/log-anomaly$' \| xargs -r -n1 kubectl config delete-user` | ~1 min |
@@ -308,7 +308,8 @@ that.
 | 8 | alerts reach the monitor but no mail | The subscription isn't confirmed (step 4), or Alertmanager can't publish: `kubectl -n monitoring logs alertmanager-kube-prometheus-stack-alertmanager-0 -c alertmanager \| grep -i sns` (AccessDenied: the Pod Identity association of `kube-prometheus-stack-alertmanager`, or the `alerts-publish` policy). |
 | 10 | `no such host` (or the account printed isn't this session's) | The context points at the previous account's cluster: you're signed in to the wrong account, or step 9 was skipped and the refresh failed. Check `aws sts get-caller-identity`, do step 9, run `scripts/eks_ports.sh` again. |
 | 10, after | a UI or the API stops answering (`connection refused`, `lost connection to pod`) | Its pod was replaced: `scripts/eks_ports.sh --restart`. |
-| 7 | Cosign fails (`sign` or `attest`: a Fulcio or Rekor error) | Each is tried 3 times (15 s, then 45 s apart). If all fail, re-run the failed jobs: an image already pushed but not signed and attested is signed then (the check verifies both, not just the tag). |
+| 7 | Cosign fails (`sign` or `attest`: a Fulcio or Rekor error) | Each is tried 3 times (15 s, then 45 s apart). If all fail, re-run the failed jobs: an image already pushed but not signed and attested is signed then (the check verifies the signature, the SBOM attestation and the SBOM referrer it names, not just the tag). |
+| 7 | `oras attach` fails (ECR refuses the referrer, e.g. `405 Method Not Allowed`) | Not retried: ECR errors aren't transient. Re-running won't help; see "SBOM" in `docs/sandbox-tradeoffs.md` (the fallback: signatures only, the SBOM kept as a workflow artifact). |
 | 11 | S3 AccessDenied | Your local credentials expired: sign in again. |
 | 12 | every stage skipped in ~3 s, nothing registered | The DVC remote check didn't run (a branch from before it), or the outputs really are in the bucket: trigger with `{"git_ref": "main", "force_all": true}`. |
 | 12 | rejected: `reproducibility` | The run's only uncommitted changes must be pipeline output (`dvc.lock`, DVC outputs); anything else (a code change) is rejected by design: commit, then retrain. |
@@ -349,7 +350,7 @@ Five workflows. You apply the infrastructure locally; the application's tests ar
 | `terraform-checks` | pull requests changing `terraform/` (or its tests, or the workflow) | `terraform fmt`, `validate`, `terraform test` (mocked providers), tflint, `pytest infra_tests/terraform` | `contents: read` | none |
 | `terraform-plan` | pull requests changing `terraform/` (or `scripts/ci/tf_env.sh`, or the workflow); manual | `terraform plan` with the inputs of your last apply (read from the state), never an apply, no state lock; skipped while `AWS_ACCOUNT_ID` is empty, or before the first apply | `contents: read`, `id-token: write` | `github-terraform`, environment `terraform-plan` |
 | `terraform-apply` | manual only: `action` (apply or destroy) and a typed confirmation (`apply dev`) | `terraform apply` or `destroy` with the inputs of your last local apply (destroy deletes the Applications first). How a team would run it; here you apply locally | `contents: read`, `id-token: write` (apply job); none (confirm job) | `github-terraform`, environment `terraform-apply` (you approve) |
-| `images` | pull requests changing an image input; pushes to main changing one; manual | For each image: hadolint, build, its checks, Trivy, Syft SBOM (artifact). Pull request: that only. On main, while `AWS_ACCOUNT_ID` is set: push to ECR, Cosign keyless signature and SBOM attestation (stored in ECR; 3 tries each; an image pushed earlier but not verified as signed and attested is signed on a re-run), then the tag commit to main | `contents: read`; `id-token: write` (publish); `contents: write` (tag-commit only) | publish only: `github-build`, environment `build` |
+| `images` | pull requests changing an image input; pushes to main changing one; manual | For each image: hadolint, build, its checks, Trivy, Syft SBOM (artifact). Pull request: that only. On main, while `AWS_ACCOUNT_ID` is set: push to ECR, Cosign keyless signature, the SBOM attached to the image in ECR as an OCI referrer (ORAS) and a Cosign attestation of its sha256 (3 tries each for Cosign; an image pushed earlier but not verified as signed, attested and with its SBOM is signed on a re-run), then the tag commit to main | `contents: read`; `id-token: write` (publish); `contents: write` (tag-commit only) | publish only: `github-build`, environment `build` |
 
 An image input is any file outside `docs/`, `deploy/`, `monitoring/`, `scripts/`,
 `.github/`, `terraform/` and `infra_tests/` (plus the image scripts and the workflow
@@ -364,6 +365,45 @@ each session and never from Git. `AWS_ACCOUNT_ID` is also the on/off switch: whi
 empty, every AWS step is skipped; delete it at tear-down.
 
 To run every test locally: `pytest tests infra_tests`.
+
+### Verify an image's signature and SBOM
+
+Each image in ECR has a Cosign signature, its full Syft SBOM (SPDX JSON) attached as an
+OCI referrer, and a Cosign attestation holding the SBOM's sha256 (`sbomSha256`) and the
+referrer's digest (`sbomReferrer`). Rekor logs the signature and that small attestation,
+not the SBOM. To check one image (Cosign v3, `jq`, Docker running; ORAS from the image the
+workflow pins):
+
+```bash
+REGISTRY=<account-id>.dkr.ecr.<region>.amazonaws.com    # this session's; never in Git
+REPO=log-anomaly/airflow
+DIGEST=$(aws ecr describe-images --repository-name "$REPO" --image-ids imageTag=<tag> \
+  --query 'imageDetails[0].imageDigest' --output text)
+REF="$REGISTRY/$REPO@$DIGEST"
+ORAS_IMAGE=$(sed -n 's/^  ORAS_IMAGE: //p' .github/workflows/images.yml)
+mkdir -p "$HOME/.oras" sbom
+# on Git Bash (Windows): prefix docker with MSYS_NO_PATHCONV=1, and use $(pwd -W) and
+# $(cygpath -w "$HOME") for the two mounts
+oras() { docker run --rm -i -v "$HOME/.oras:/root/.docker" -v "$PWD:/workspace" "$ORAS_IMAGE" "$@"; }
+aws ecr get-login-password | oras login --username AWS --password-stdin "$REGISTRY"
+verify=(--certificate-identity-regexp '^https://github\.com/<owner>/<repo>/\.github/workflows/images\.yml@refs/heads/main$'
+        --certificate-oidc-issuer https://token.actions.githubusercontent.com)
+
+# 1. the signature, and the attestation: prints sbomSha256 and sbomReferrer
+cosign verify "${verify[@]}" "$REF" >/dev/null && echo "signature OK"
+cosign verify-attestation --type custom "${verify[@]}" "$REF" \
+  | jq -s 'last | .payload | @base64d | fromjson | .predicate
+           | if has("Data") then .Data | fromjson else . end'
+# 2. the image's SBOM referrers; pull the attested one
+oras discover --artifact-type application/spdx+json "$REF"
+oras pull "$REGISTRY/$REPO@<sbomReferrer>" -o sbom
+# 3. its sha256 must equal sbomSha256
+sha256sum sbom/airflow.spdx.json
+rm -rf "$HOME/.oras"    # the ECR login
+```
+
+A re-run after a failed attestation attaches the SBOM again, so an image can have more
+than one SBOM referrer: the attested one (`sbomReferrer`) is the one to trust.
 
 ## What runs where
 
