@@ -3,10 +3,10 @@
 # (region, the tasks' objectstore connection: S3 through Pod Identity, no keys; the repo
 # URL). The image tags are here, in Git (scripts/set_image_tag.sh). The Secrets come from
 # AWS Secrets Manager through ESO (deploy/charts/airflow-secrets).
-defaultAirflowTag: "278ce1a7a27b"  # eks-image-tag
+defaultAirflowTag: "36471ba21e20"  # eks-image-tag
 images:
   pod_template:  # the KubernetesExecutor's task pods (repository: from Terraform)
-    tag: "278ce1a7a27b"  # eks-image-tag
+    tag: "36471ba21e20"  # eks-image-tag
 
 config:
   logging:
