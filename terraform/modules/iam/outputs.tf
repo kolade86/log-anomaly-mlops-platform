@@ -19,6 +19,12 @@ output "eso_role_name" {
   value = aws_iam_role.eso.name
 }
 
+output "lb_controller_role_arn" {
+  description = "The AWS Load Balancer Controller's role (null unless lb_controller)."
+  value       = one(aws_iam_role.lb_controller[*].arn)
+  depends_on  = [aws_iam_role_policy.lb_controller]
+}
+
 output "app_role_arns" {
   description = "App role ARN by app (shared: platform; per_app: mlflow, pipeline, api, monitor)."
   value       = { for k, r in aws_iam_role.app : k => r.arn }
@@ -32,5 +38,5 @@ output "app_role_names" {
 
 output "role_count" {
   description = "Roles this module creates."
-  value       = 3 + length(aws_iam_role.app)
+  value       = 3 + length(aws_iam_role.lb_controller) + length(aws_iam_role.app)
 }

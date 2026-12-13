@@ -1,11 +1,45 @@
 {{- $v := .Values.api }}
-apiVersion: apps/v1
-kind: Deployment
+{{- $c := .Values.canary }}
+{{- if not (has $c.trafficRouting (list "none" "alb")) }}{{ fail "canary.trafficRouting: none or alb" }}{{ end }}
+# The API is an Argo Rollouts canary (stage 12): a new revision (api.modelVersion, or the
+# image) starts at 25% of the traffic, is analysed against the stable pods
+# (AnalysisTemplate api-canary), then 50%, analysed again, then 100%. A failed analysis aborts:
+# traffic goes back to the stable pods. Inconclusive (too little traffic) pauses.
+# trafficRouting alb (EKS): the AWS Load Balancer Controller's weights on the Ingress.
+# none (kind): by replica count (25% of `replicas`, rounded up, are canary pods).
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
 metadata:
   name: api
   labels: {app.kubernetes.io/name: api, app.kubernetes.io/part-of: log-anomaly}
 spec:
   replicas: {{ if $v.modelVersion }}{{ $v.replicas }}{{ else }}0{{ end }}
+  revisionHistoryLimit: 3
+  # a canary that never gets ready (its model doesn't load) aborts after this
+  progressDeadlineSeconds: {{ $c.progressDeadlineSeconds }}
+  progressDeadlineAbort: true
+  strategy:
+    canary:
+      stableService: api-stable
+      canaryService: api-canary
+      {{- if eq $c.trafficRouting "alb" }}
+      trafficRouting:
+        alb:
+          ingress: api
+          servicePort: 8000
+      {{- end }}
+      abortScaleDownDelaySeconds: 30
+      steps:
+        {{- range $i, $w := $c.weights }}
+        - setWeight: {{ $w }}
+        - analysis:
+            templates: [{templateName: api-canary}]
+            args:
+              - name: canary-hash
+                valueFrom: {podTemplateHashValue: Latest}
+              - name: stable-hash
+                valueFrom: {podTemplateHashValue: Stable}
+        {{- end }}
   selector:
     matchLabels: {app.kubernetes.io/name: api}
   template:
@@ -48,16 +82,24 @@ spec:
           livenessProbe:
             httpGet: {path: /health/live, port: http}
             periodSeconds: 20
+          # Keep serving for a few seconds after the pod is marked for deletion, until
+          # the Services (kube-proxy) and the ALB stop sending it new connections: an
+          # abort on kind scales the canary down at once (one request was refused).
+          lifecycle:
+            preStop:
+              sleep: {seconds: {{ $v.preStopSeconds }}}
           resources: {{- toYaml $v.resources | nindent 12 }}
           securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
           volumeMounts:
             - {name: tmp, mountPath: /tmp}
+      terminationGracePeriodSeconds: 30  # the preStop sleep, then uvicorn's shutdown
       volumes:
         - name: tmp  # HOME and the model download; nothing else is writable
           emptyDir: {sizeLimit: 512Mi}
 ---
 {{ include "log-anomaly.serviceAccount" (dict "name" "api") }}
 ---
+# every API pod, stable and canary (kind: the replica-weighted split; in-cluster callers)
 apiVersion: v1
 kind: Service
 metadata:
@@ -67,3 +109,50 @@ spec:
   selector: {app.kubernetes.io/name: api}
   ports:
     - {name: http, port: 8000, targetPort: http}
+{{- range $role := list "stable" "canary" }}
+---
+# Argo Rollouts adds the pod-template hash to the selector: the {{ $role }} pods only
+# (api-canary: the stable pods too when no canary runs). Not scraped (no
+# app.kubernetes.io/name: api label): the api Service's ServiceMonitor covers every pod.
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-{{ $role }}
+  labels: {app.kubernetes.io/name: api-{{ $role }}, app.kubernetes.io/part-of: log-anomaly}
+spec:
+  selector: {app.kubernetes.io/name: api}
+  ports:
+    - {name: http, port: 8000, targetPort: http}
+{{- end }}
+{{- if eq $c.trafficRouting "alb" }}
+{{- $cidrs := $c.alb.inboundCidrs | default list }}
+{{- if not $cidrs }}{{ fail "canary.alb.inboundCidrs is empty (Terraform: admin_cidrs): the ALB would be open to everyone" }}{{ end }}
+{{- if or (has "0.0.0.0/0" $cidrs) (has "::/0" $cidrs) }}{{ fail "canary.alb.inboundCidrs: not 0.0.0.0/0 or ::/0, only the admins' addresses" }}{{ end }}
+---
+# One internet-facing ALB, HTTP only (no domain or certificate in the sandbox), open only
+# to the admin CIDRs. Argo Rollouts writes the stable/canary weights into the action
+# annotation named after the stable Service (the rule's backend, port use-annotation).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: api
+  labels: {app.kubernetes.io/name: api, app.kubernetes.io/part-of: log-anomaly}
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}]'
+    alb.ingress.kubernetes.io/inbound-cidrs: {{ $cidrs | join "," | quote }}
+    alb.ingress.kubernetes.io/healthcheck-path: /health/ready
+    alb.ingress.kubernetes.io/tags: project=log-anomaly
+spec:
+  ingressClassName: alb
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: api-stable
+                port: {name: use-annotation}
+{{- end }}

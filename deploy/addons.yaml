@@ -41,3 +41,15 @@ metrics-server:
   version: 3.14.0
   namespace: kube-system
   envs: [kind]
+
+# Stage 16 (optional): EKS only, and only with Terraform's enable_alb: the API's canary
+# then splits traffic with ALB weights (deploy/charts/log-anomaly, canary.trafficRouting:
+# alb); otherwise, as on kind, by replica count. Its own IAM role, via Pod Identity
+# (terraform/modules/iam: the controller's published policy). Built and tested offline,
+# not yet run on EKS.
+aws-load-balancer-controller:
+  repo: https://aws.github.io/eks-charts
+  chart: aws-load-balancer-controller
+  version: 3.7.1
+  namespace: kube-system
+  envs: [eks]

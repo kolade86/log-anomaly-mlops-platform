@@ -17,9 +17,10 @@ refused. `--rollback` points `champion` back at the current champion's
 There is deliberately no way to skip the question (no `--yes`): promotion is
 the human gate. Tests pass a `confirm` function to `promote` and `rollback`.
 
-This is the local stand-in for promotion. In stage 12, promotion becomes "open
-a PR that pins the version" followed by an Argo Rollouts canary, and the
-`champion` alias moves only after a successful rollout; rollback reverts the pin.
+This is promotion on the local Compose stack. On kind and EKS, promotion is a PR
+that pins the version (scripts/propose_model.sh) followed by an Argo Rollouts canary,
+and the reconcile CronJob (log_anomaly.registry.reconcile) moves `champion` once the
+rollout is complete; rollback reverts the pin.
 """
 
 from __future__ import annotations

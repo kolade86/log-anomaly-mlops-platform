@@ -78,16 +78,25 @@ New DVC data version (or schedule)
   → Airflow: ingest → parse (Drain3) → features → train → evaluate
   → Gate: F1 ≥ threshold AND no worse than champion
   → MLflow: register vN, alias = challenger   (lineage: data version, commit, run, params, image digest)
-  → You: promote.py --version N  →  alias candidate = vN, opens the pin PR
+  → You: scripts/propose_model.sh N  →  edits only api.modelVersion in values-eks.yaml
+       (refuses unless vN passed the gates); you commit, push and open the PR
   → You merge the PR (the reviewable human gate)
-  → Argo CD syncs → Argo Rollouts canary via ALB weights (10% → 50% → 100%)
-       analysis on Prometheus: error rate, latency, unknown-template rate, F1 on hdfs_replay
-       pass  → post-rollout step sets champion = vN
-       fail  → automatic abort; champion unchanged; candidate cleared
-  → Rollback = revert the pin; the same step moves champion back
+  → Argo CD syncs → the api Rollout starts a canary
+       split by replica count (kind, and EKS by default);
+       optional on EKS (stage 16): ALB weights (AWS Load Balancer Controller)
+       25% → analysis → 50% → analysis → 100%   (about 8.5 minutes on kind)
+       analysis, canary pods vs limits and vs stable (Prometheus):
+         5xx rate < 1%, p95 /detect latency < 250 ms (≤ 50 groups: the SLO),
+         anomaly rate within ⅓–3× the stable's, unknown-line rate not above the stable's
+       pass         → full promotion; the reconcile CronJob then sets champion = vN
+       fail         → automatic abort, traffic back on stable; champion unchanged
+       inconclusive → too little traffic to judge: the rollout pauses (never passes by default)
+  → Rollback = git revert of the pin: another canary; champion follows once it completes
 ```
 
-**Promotion and the registry stay consistent:** the `champion` alias moves only *after* production has changed. A scheduled reconcile job (GitHub Actions cron) compares `champion` with the version actually serving, and alerts on any mismatch.
+**Promotion and the registry stay consistent:** the `champion` alias moves only *after* production has changed. A reconcile CronJob (every 2 minutes, in the monitor's image) asks the stable and canary Services which version they serve; only when both serve the same version (the rollout is complete) does it point `champion` there, recording the previous champion as a tag. During a canary, or after an abort, it changes nothing. On the local Compose stack, `scripts/promote.py` sets the alias by hand (there's no canary there).
+
+**The API retries its model:** a pod that can't load its assigned version (not registered yet, registry down) keeps retrying with backoff, not ready meanwhile. A version whose run didn't pass the gates is refused, so a canary pinned to one never gets ready and Argo Rollouts aborts it at the progress deadline (10 minutes).
 
 **What's pinned, and how:**
 - **The model version** is pinned in Git. Normally every replica serves it. During a canary, the stable and canary replicas each serve **their own assigned version**. Every prediction returns and records the version that made it.
@@ -174,11 +183,12 @@ Proven live: EKS + managed node group + Pod Identity add-on + RDS (backups, pass
 | 9 | Terraform AWS layer (two t3.medium On-Demand node groups, prefix delegation, RDS with backups, versioned S3) + Argo CD bootstrap | EKS, RDS, S3 and ECR come up; Argo CD syncs the platform |
 | 10 | Security: Pod Identity, Secrets Manager + ESO, separate DB users per app | no static AWS keys or plain-text passwords anywhere |
 | 11 | App CD: CI pushes the image, then commits its digest; Argo CD deploys | a merge ships by digest, never by a moving tag |
-| 12 | Model CD: `promote.py` → pin PR → Rollouts canary (ALB weights + Prometheus analysis) → champion alias after success; abort; rollback; reconcile job | a good model rolls out; a bad one aborts with the registry unchanged; rollback restores both |
+| 12 | Model CD: `promote.py` → pin PR → Rollouts canary (replica-count split + Prometheus analysis) → champion alias after success; abort; rollback; reconcile job | a good model rolls out; a bad one aborts with the registry unchanged; rollback restores both |
 | 13 | Live traffic: HDFS replay (quality) + Kubernetes log shipping (integration) | live quality metrics per version; cluster logs flowing on their own panels |
 | 14 | CT demo: publish the held-back slice as a new DVC version | the DAG retrains by itself; a new challenger is registered with that data version in its lineage |
 | 15 | Reliability: SLOs, load test, HPA, failure tests (pods, MLflow, the DB connection, a training spike against inference), backup restore | documented results for each scenario |
-| 16 | README + docs + dated evidence, in Project 1's style | a hiring manager gets it in two minutes |
+| 16 | Optional: the canary's weights on an ALB on EKS (Terraform `enable_alb`: AWS Load Balancer Controller, its IAM role, the API's Ingress) | one good-model canary through the ALB (25 → 50 → 100, analysis passes, champion moved); `eks_down.sh` deletes the ALB first |
+| 17 | README + docs + dated evidence, in Project 1's style | a hiring manager gets it in two minutes |
 
 ---
 

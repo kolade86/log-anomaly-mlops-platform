@@ -66,7 +66,7 @@ run "defaults_are_within_the_sandbox" {
   command = plan
   assert {
     condition     = output.iam_role_count == 6
-    error_message = "shared: 6 roles (cluster, node, eso, platform, and the 2 GitHub roles)."
+    error_message = "shared: 6 roles (cluster, node, eso, platform, and the 2 GitHub roles); no ALB by default."
   }
   assert {
     condition     = output.expected_node_allocatable_memory_mib == 3165
@@ -145,6 +145,68 @@ run "the_cluster_layer_needs_a_repo_url" {
   expect_failures = [var.repo_url]
 }
 
+# --- stage 16 (optional): enable_alb, the AWS Load Balancer Controller ------------------
+
+run "the_alb_needs_admin_cidrs" {
+  command = plan
+  variables {
+    install_argocd = true
+    enable_alb     = true
+    repo_url       = "https://example.invalid/repo.git"
+  }
+  expect_failures = [var.admin_cidrs]
+}
+
+run "the_alb_adds_the_controller_its_role_and_the_facts" {
+  command = plan
+  variables {
+    install_argocd = true
+    enable_alb     = true
+    repo_url       = "https://example.invalid/repo.git"
+    admin_cidrs    = ["203.0.113.10/32"]
+  }
+  assert {
+    condition     = output.iam_role_count == 7
+    error_message = "enable_alb, shared: 7 roles (the controller's added)."
+  }
+  assert {
+    condition     = join(",", module.cluster[0].fact_names) == "alb,buckets,ecrRegistry,rdsMasterSecret,region,secretStore,secretsPrefix"
+    error_message = "enable_alb: the Applications get alb (the ALB's inbound CIDRs)."
+  }
+  assert {
+    condition     = contains(keys(module.cluster[0].addon_versions), "aws-load-balancer-controller")
+    error_message = "enable_alb: the controller is installed."
+  }
+  assert {
+    condition     = contains(module.eks.pod_identity_service_accounts, "kube-system/aws-load-balancer-controller")
+    error_message = "enable_alb: the controller's role through Pod Identity."
+  }
+}
+
+run "the_alb_per_app_fills_the_limit" {
+  command = plan
+  variables {
+    enable_alb    = true
+    app_role_mode = "per_app"
+  }
+  assert {
+    condition     = output.iam_role_count == 10
+    error_message = "enable_alb, per_app: 10 roles, the sandbox's whole limit."
+  }
+}
+
+run "refuses_an_alb_open_to_everyone" {
+  command = plan
+  variables { admin_cidrs = ["203.0.113.10/32", "0.0.0.0/0"] }
+  expect_failures = [var.admin_cidrs]
+}
+
+run "refuses_a_malformed_admin_cidr" {
+  command = plan
+  variables { admin_cidrs = ["203.0.113.10"] }
+  expect_failures = [var.admin_cidrs]
+}
+
 run "the_cluster_layer_plans_without_an_image_tag" {
   command = plan
   variables {
@@ -161,7 +223,7 @@ run "the_cluster_layer_plans_without_an_image_tag" {
   }
   assert {
     condition     = join(",", keys(module.cluster[0].addon_versions)) == "argo-rollouts,argocd,external-secrets,kube-prometheus-stack"
-    error_message = "EKS: Argo CD, Argo Rollouts, ESO and kube-prometheus-stack (metrics-server is an EKS add-on)."
+    error_message = "EKS: Argo CD, Argo Rollouts, ESO and kube-prometheus-stack (metrics-server is an EKS add-on; the ALB controller only with enable_alb)."
   }
 }
 

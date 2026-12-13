@@ -35,13 +35,14 @@ step() { echo; echo "== $* ($(( $(date +%s) - START )) s)"; }
 
 # install_addon <name>: the chart pinned in deploy/addons.yaml, with its values
 # (deploy/values/<name>/values.yaml, then kind.yaml if there is one)
+# (tr: Windows Python ends its lines with \r\n; read would keep the \r in the namespace)
 install_addon() {
   local name=$1 repo chart version ns args=()
   read -r repo chart version ns < <(python -c '
 import sys, yaml
 a = yaml.safe_load(open("deploy/addons.yaml"))[sys.argv[1]]
 assert "kind" in a["envs"], sys.argv[1] + " is not for kind"
-print(a["repo"], a["chart"], a["version"], a["namespace"])' "$name")
+print(a["repo"], a["chart"], a["version"], a["namespace"])' "$name" | tr -d '\r')
   for f in values.yaml kind.yaml; do
     [ -f "deploy/values/$name/$f" ] && args+=(-f "deploy/values/$name/$f")
   done

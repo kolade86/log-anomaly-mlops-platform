@@ -35,6 +35,41 @@ api:
   resources:
     requests: {cpu: 250m, memory: 384Mi}
     limits: {cpu: "1", memory: 768Mi}
+  preStopSeconds: 5  # serve on while the endpoints drop the pod (templates/api.yaml)
+
+# The API's canary (Argo Rollouts; templates/api.yaml and api-analysis.yaml). About 10
+# minutes in all: 25% (start ~1 min, analysis 4 min), 50% (~1 min, 4 min), then 100%.
+canary:
+  trafficRouting: none  # none: by replica count; alb: ALB weights (EKS, stage 16)
+  weights: [25, 50]     # each followed by an analysis step; then 100%
+  progressDeadlineSeconds: 600  # a canary not ready by then (its model won't load) aborts
+  analysis:
+    prometheusAddress: http://kube-prometheus-stack-prometheus.monitoring.svc:9090
+    window: 3m        # each measurement looks at the last 3 minutes
+    initialDelay: 3m  # the first measurement once the window is full of canary traffic
+    interval: 1m
+    count: 2          # measurements per analysis step, every one must pass
+    minRequests: 50   # /detect requests to the canary in the window (error rate, p95)
+    # groups (blocks) on hdfs_replay, canary and stable each (anomaly and unknown rates).
+    # The replays' anomaly rate is 1-2%: with fewer groups, the canary/stable ratio of
+    # two identical models spreads past 3x in a few percent of windows.
+    minGroups: 1500
+    minStableAnomalies: 5  # the stable rate must not be ~0 (a ratio to ~0 means nothing)
+    maxErrorRate: 0.01
+    p95LatencySeconds: 0.25  # the latency SLO (docs/slo.md)
+    anomalyRateFactor: 3     # canary/stable anomaly rate within 1/3 to 3x
+    maxUnknownRateIncrease: 0.005  # canary minus stable unknown-line rate (absolute)
+  alb:
+    inboundCidrs: []  # from Terraform (enable_alb, admin_cidrs): who may reach the ALB
+
+# Keeps the registry's champion alias on what's served once a rollout is complete
+# (log_anomaly.registry.reconcile), in the monitor's image.
+reconcile:
+  enabled: true
+  schedule: "*/2 * * * *"
+  resources:
+    requests: {cpu: 10m, memory: 64Mi}
+    limits: {cpu: 200m, memory: 128Mi}
 
 monitor:
   image: log-anomaly/monitor

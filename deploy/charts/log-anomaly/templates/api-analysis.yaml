@@ -1,0 +1,106 @@
+{{- $a := .Values.canary.analysis }}
+{{- /* Argo's placeholders, written so Helm leaves them alone */}}
+{{- $canary := printf "job=\"api\", rollouts_pod_template_hash=\"%s\"" "{{args.canary-hash}}" }}
+{{- $stable := printf "job=\"api\", rollouts_pod_template_hash=\"%s\"" "{{args.stable-hash}}" }}
+{{- $w := $a.window }}
+{{- $nan := "on() (vector(0) / 0)" }}
+# The canary's checks, run by each analysis step of the api Rollout. Each compares the
+# CANARY pods only (their pod-template hash; the ServiceMonitor copies the
+# rollouts-pod-template-hash pod label onto the series) with fixed limits and with the
+# stable pods, over the last {{ $w }}.
+#
+# No traffic, no verdict: every query is NaN unless the canary (and, for comparisons,
+# the stable pods) had a minimum of traffic in the window; NaN meets neither the
+# success nor the failure condition, so the measurement is Inconclusive, which pauses
+# the Rollout (never a pass by default). A failed measurement aborts it.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: api-canary
+  labels: {app.kubernetes.io/name: api, app.kubernetes.io/part-of: log-anomaly}
+spec:
+  args:
+    - name: canary-hash
+    - name: stable-hash
+  metrics:
+    # availability: 5xx on /detect under {{ $a.maxErrorRate }} (the SLO allows 0.5% over 30 days)
+    - name: error-rate
+      initialDelay: {{ $a.initialDelay }}
+      interval: {{ $a.interval }}
+      count: {{ $a.count }}
+      successCondition: "!isNaN(result[0]) && result[0] < {{ $a.maxErrorRate }}"
+      failureCondition: "!isNaN(result[0]) && result[0] >= {{ $a.maxErrorRate }}"
+      provider:
+        prometheus:
+          address: {{ $a.prometheusAddress }}
+          query: |
+            (
+              (sum(increase(log_anomaly_http_requests_total{ {{- $canary }}, route="/detect", status=~"5.."}[{{ $w }}])) or on() vector(0))
+              /
+              sum(increase(log_anomaly_http_requests_total{ {{- $canary }}, route="/detect"}[{{ $w }}]))
+            )
+            and on() (sum(increase(log_anomaly_http_requests_total{ {{- $canary }}, route="/detect"}[{{ $w }}])) >= {{ $a.minRequests }})
+            or {{ $nan }}
+    # latency: p95 of /detect requests of at most 50 groups, within the SLO (docs/slo.md)
+    - name: p95-latency
+      initialDelay: {{ $a.initialDelay }}
+      interval: {{ $a.interval }}
+      count: {{ $a.count }}
+      successCondition: "!isNaN(result[0]) && result[0] < {{ $a.p95LatencySeconds }}"
+      failureCondition: "!isNaN(result[0]) && result[0] >= {{ $a.p95LatencySeconds }}"
+      provider:
+        prometheus:
+          address: {{ $a.prometheusAddress }}
+          query: |
+            histogram_quantile(0.95, sum by (le) (increase(log_anomaly_detect_duration_seconds_bucket{ {{- $canary }}, size="le_50"}[{{ $w }}])))
+            and on() (sum(increase(log_anomaly_detect_duration_seconds_count{ {{- $canary }}, size="le_50"}[{{ $w }}])) >= {{ $a.minRequests }})
+            or {{ $nan }}
+    # the model: the canary's anomaly rate on hdfs_replay within a factor of the stable's
+    # (1/{{ $a.anomalyRateFactor }} to {{ $a.anomalyRateFactor }}x), on at least {{ $a.minGroups }} groups each
+    - name: anomaly-rate-ratio
+      initialDelay: {{ $a.initialDelay }}
+      interval: {{ $a.interval }}
+      count: {{ $a.count }}
+      successCondition: "!isNaN(result[0]) && result[0] >= 1.0 / {{ $a.anomalyRateFactor }} && result[0] <= {{ $a.anomalyRateFactor }}"
+      failureCondition: "!isNaN(result[0]) && (result[0] < 1.0 / {{ $a.anomalyRateFactor }} || result[0] > {{ $a.anomalyRateFactor }})"
+      provider:
+        prometheus:
+          address: {{ $a.prometheusAddress }}
+          query: |
+            (
+              sum(increase(log_anomaly_predictions_total{ {{- $canary }}, source="hdfs_replay", outcome="anomaly"}[{{ $w }}]))
+              / sum(increase(log_anomaly_predictions_total{ {{- $canary }}, source="hdfs_replay"}[{{ $w }}]))
+            )
+            / on()
+            (
+              sum(increase(log_anomaly_predictions_total{ {{- $stable }}, source="hdfs_replay", outcome="anomaly"}[{{ $w }}]))
+              / sum(increase(log_anomaly_predictions_total{ {{- $stable }}, source="hdfs_replay"}[{{ $w }}]))
+            )
+            and on() (sum(increase(log_anomaly_predictions_total{ {{- $canary }}, source="hdfs_replay"}[{{ $w }}])) >= {{ $a.minGroups }})
+            and on() (sum(increase(log_anomaly_predictions_total{ {{- $stable }}, source="hdfs_replay"}[{{ $w }}])) >= {{ $a.minGroups }})
+            and on() (sum(increase(log_anomaly_predictions_total{ {{- $stable }}, source="hdfs_replay", outcome="anomaly"}[{{ $w }}])) >= {{ $a.minStableAnomalies }})
+            or {{ $nan }}
+    # data quality: the canary's unknown-line rate on hdfs_replay not higher than the
+    # stable's (canary minus stable, at most {{ $a.maxUnknownRateIncrease }}: sampling noise)
+    - name: unknown-line-rate
+      initialDelay: {{ $a.initialDelay }}
+      interval: {{ $a.interval }}
+      count: {{ $a.count }}
+      successCondition: "!isNaN(result[0]) && result[0] <= {{ $a.maxUnknownRateIncrease }}"
+      failureCondition: "!isNaN(result[0]) && result[0] > {{ $a.maxUnknownRateIncrease }}"
+      provider:
+        prometheus:
+          address: {{ $a.prometheusAddress }}
+          query: |
+            (
+              sum(increase(log_anomaly_unknown_lines_total{ {{- $canary }}, source="hdfs_replay"}[{{ $w }}]))
+              / sum(increase(log_anomaly_lines_total{ {{- $canary }}, source="hdfs_replay"}[{{ $w }}]))
+            )
+            - on()
+            (
+              sum(increase(log_anomaly_unknown_lines_total{ {{- $stable }}, source="hdfs_replay"}[{{ $w }}]))
+              / sum(increase(log_anomaly_lines_total{ {{- $stable }}, source="hdfs_replay"}[{{ $w }}]))
+            )
+            and on() (sum(increase(log_anomaly_predictions_total{ {{- $canary }}, source="hdfs_replay"}[{{ $w }}])) >= {{ $a.minGroups }})
+            and on() (sum(increase(log_anomaly_predictions_total{ {{- $stable }}, source="hdfs_replay"}[{{ $w }}])) >= {{ $a.minGroups }})
+            or {{ $nan }}

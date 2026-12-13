@@ -9,6 +9,7 @@ locally without it. Run by the tests workflow (deploy job)."""
 
 import functools
 import importlib.util
+import json
 import os
 import shutil
 import sys
@@ -97,9 +98,10 @@ def test_eks_images_come_from_ecr_with_the_tag_git_names():
     tags = set()
     for docs in resources("eks").values():
         for d in docs:
-            if d.get("kind") not in ("Deployment", "StatefulSet", "Job"):
+            if d.get("kind") not in ("Deployment", "StatefulSet", "Job", "Rollout", "CronJob"):
                 continue
-            for c in d["spec"]["template"]["spec"]["containers"]:
+            spec = d["spec"]["jobTemplate"]["spec"] if d["kind"] == "CronJob" else d["spec"]
+            for c in spec["template"]["spec"]["containers"]:
                 if "/log-anomaly/" in c["image"]:
                     assert c["image"].startswith(budget.EKS_FACTS["ecrRegistry"]), c["image"]
                     tags.add(c["image"].rsplit(":", 1)[1])
@@ -120,3 +122,19 @@ def test_the_eks_secrets_come_with_their_applications():
     # kind: no ESO; scripts/kind_up.sh creates the Secrets from .env
     for docs in resources("kind").values():
         assert not [d for d in docs if d.get("kind") == "ExternalSecret"]
+
+
+@pytest.mark.parametrize("alb", [False, True])
+def test_the_alb_routing_comes_only_with_terraforms_enable_alb(alb):
+    facts = {k: v for k, v in budget.EKS_FACTS.items() if alb or k != "alb"}
+    args = ["applications", "deploy/argocd/applications", "-n", "argocd", "--set", "env=eks",
+            "--set", "repoURL=https://example.invalid/repo.git",
+            "--set-json", f"facts={json.dumps(facts)}"]  # fmt: skip
+    apps = [d for d in budget.helm_template(args) if d.get("kind") == "Application"]
+    (app,) = [d for d in apps if d["metadata"]["name"] == "log-anomaly"]
+    inline = app["spec"]["sources"][0]["helm"].get("valuesObject") or {}
+    if alb:
+        cidrs = facts["alb"]["inboundCidrs"]
+        assert inline["canary"] == {"trafficRouting": "alb", "alb": {"inboundCidrs": cidrs}}
+    else:
+        assert "canary" not in inline  # values-eks.yaml: trafficRouting none

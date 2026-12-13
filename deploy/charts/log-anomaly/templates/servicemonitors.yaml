@@ -10,6 +10,10 @@ metadata:
 spec:
   selector:
     matchLabels: {app.kubernetes.io/name: {{ $name }}}
+  {{- if eq $name "api" }}
+  # the canary analysis tells canary from stable pods by this label (Argo Rollouts sets it)
+  podTargetLabels: [rollouts-pod-template-hash]
+  {{- end }}
   endpoints:
     - port: http
       path: /metrics

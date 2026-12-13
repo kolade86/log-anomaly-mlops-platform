@@ -23,11 +23,12 @@ rollback, and monitoring against SLOs.
 | 9 | Terraform AWS layer (one root, applied locally) + Argo CD bootstrap; images pushed through GitHub OIDC; Pod Identity, Secrets Manager + ESO | in progress ([runbook](docs/runbook-eks.md), [sandbox trade-offs](docs/sandbox-tradeoffs.md)) |
 | 10 | Security hardening (ESO and Pod Identity moved into stage 9) | planned |
 | 11 | App CD: image deployed by digest | planned |
-| 12 | Model CD: promotion PR, Argo Rollouts canary, rollback | planned |
+| 12 | Model CD: promotion PR, Argo Rollouts canary, rollback | done on kind ([results](docs/results/2026-12-13-stage12-kind/README.md)); on EKS the canary splits by replica count; the ALB path is optional (stage 16), built and tested offline, not yet run on EKS |
 | 13 | Live traffic: HDFS replay + Kubernetes log shipping | planned |
 | 14 | Continuous training demo | planned |
 | 15 | Reliability: SLOs, load test, HPA, failure tests, backup restore | planned |
-| 16 | README, docs and dated evidence | planned |
+| 16 | Optional: the canary's weights on an ALB on EKS (`enable_alb`) | built and tested offline, not yet run on EKS |
+| 17 | README, docs and dated evidence | planned |
 
 ## Planned stack
 
@@ -170,9 +171,11 @@ lineage and gate results as tags. Only aliases are used (`challenger`,
 nothing the second time. Each run gets its gate report as an artifact
 (`gates/gate_report.json`) and `gate_*` tags.
 
-`promote.py` is the local stand-in for promotion. In stage 12, promotion
-becomes "open a PR that pins the version" plus an Argo Rollouts canary, and
-`champion` moves only after a successful rollout.
+`promote.py` is promotion on the local Compose stack. On kind and EKS (stage 12),
+promotion is a PR that pins the version (`scripts/propose_model.sh N`), then an Argo
+Rollouts canary with an analysis on Prometheus; the reconcile CronJob moves `champion`
+only once the rollout is complete ([runbook-eks.md](docs/runbook-eks.md), "Model
+release").
 
 ### How the pipeline runs (Airflow)
 

@@ -75,6 +75,7 @@ EKS_FACTS = {
     "secretStore": "aws-secrets-manager",
     "secretsPrefix": "log-anomaly/",
     "rdsMasterSecret": "arn:aws:secretsmanager:us-east-1:123456789012:secret:rds!db-example",
+    "alb": {"inboundCidrs": ["203.0.113.0/24"]},  # enable_alb (stage 16): counted
 }  # fmt: skip
 EKS_PLATFORM = {
     "external": {"postgres": {"externalName": "log-anomaly.example.us-east-1.rds.amazonaws.com"}},
@@ -86,6 +87,9 @@ EKS_ALERTING = {
     "alerting": {"snsTopicArn": "arn:aws:sns:us-east-1:123456789012:log-anomaly-alerts",
                  "region": "us-east-1"},
 }  # fmt: skip
+# Terraform's values for the AWS Load Balancer Controller (no IMDS for pods)
+EKS_LB_CONTROLLER = {"clusterName": "log-anomaly", "region": "us-east-1",
+                     "vpcId": "vpc-0123456789abcdef0"}  # fmt: skip
 # What every node must run, and what the cluster must have (node and pod metrics, their
 # default alerts): (namespace/name, kind, pools it must cover)
 REQUIRED = [
@@ -262,6 +266,8 @@ def render_bootstrap(env: str) -> list[tuple[str, list[dict]]]:
                 args += ["-f", f"deploy/values/{name}/{f}"]
         if env == "eks" and name == "kube-prometheus-stack":
             args += ["-f", _values_file(name, EKS_ALERTING)]  # after the files, as Terraform
+        if env == "eks" and name == "aws-load-balancer-controller":
+            args += ["-f", _values_file(name, EKS_LB_CONTROLLER)]
         rendered.append((name, helm_template(args)))
     args = ["platform-base", "deploy/charts/platform-base", "-n", "kube-system",
             "-f", f"deploy/charts/platform-base/values-{env}.yaml"]  # fmt: skip
@@ -348,9 +354,16 @@ def rendered_pods(env: str) -> list[Pod]:
         for d in docs:
             kind, meta = d.get("kind"), d.get("metadata", {})
             name = f"{meta.get('namespace') or app}/{meta.get('name')}"
-            if kind in ("Deployment", "StatefulSet", "DaemonSet", "Job"):
+            if kind in ("Deployment", "StatefulSet", "DaemonSet", "Job", "Rollout"):
                 spec = d["spec"]["template"]["spec"]
                 replicas = 1 if kind in ("DaemonSet", "Job") else d["spec"].get("replicas", 1)
+                if kind == "Rollout":
+                    # at its peak: the canary at full size before the stable pods go
+                    # (ALB weights: the last step), so twice its replicas
+                    replicas *= 2
+            elif kind == "CronJob":  # one Job at a time (Forbid); every 2 min: counted
+                spec = d["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+                kind, replicas = "CronJob", 1
             elif kind in ("Prometheus", "Alertmanager"):  # pods the operator creates
                 spec = {
                     "containers": [

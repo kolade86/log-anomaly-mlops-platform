@@ -1,8 +1,9 @@
 # Everything Terraform installs in the cluster: the rule is that Argo CD deploys what CI
 # builds (the Applications), and the bootstrap installs everything else. In order:
 # Argo CD, External Secrets Operator, platform-base (the namespaces, priority classes,
-# external services and the ClusterSecretStore), kube-prometheus-stack and Argo Rollouts,
-# then the Applications. The same charts and values as scripts/kind_up.sh on kind; the
+# external services and the ClusterSecretStore), kube-prometheus-stack, Argo Rollouts and
+# (stage 16, when load_balancer_controller is set) the AWS Load Balancer Controller, then
+# the Applications. The same charts and values as scripts/kind_up.sh on kind; the
 # add-ons are pinned once, in deploy/addons.yaml.
 
 locals {
@@ -76,6 +77,22 @@ resource "helm_release" "argo_rollouts" {
   wait             = true
 }
 
+# Stage 16 (optional): the API's ALB (its Ingress, canary.trafficRouting: alb). Only when
+# load_balancer_controller is set (enable_alb). Its role comes through Pod Identity
+# (kube-system/aws-load-balancer-controller); the cluster, region and VPC are given, as
+# the pods can't reach IMDS.
+resource "helm_release" "aws_load_balancer_controller" {
+  count      = var.load_balancer_controller == null ? 0 : 1
+  name       = "aws-load-balancer-controller"
+  namespace  = local.addons["aws-load-balancer-controller"].namespace
+  repository = local.addons["aws-load-balancer-controller"].repo
+  chart      = local.addons["aws-load-balancer-controller"].chart
+  version    = local.addons["aws-load-balancer-controller"].version
+  values     = concat(local.addon_values["aws-load-balancer-controller"], [yamlencode(var.load_balancer_controller)])
+  wait       = true
+  timeout    = 600
+}
+
 # The Applications: what Argo CD deploys from Git. Their charts use the CRDs above
 # (ExternalSecret, ServiceMonitor, PrometheusRule) and the namespaces of platform-base.
 resource "helm_release" "applications" {
@@ -93,5 +110,7 @@ resource "helm_release" "applications" {
     helm_release.platform_base,
     helm_release.kube_prometheus_stack,
     helm_release.argo_rollouts,
+    # destroyed after the Applications: it deletes the ALB when the Ingress goes
+    helm_release.aws_load_balancer_controller,
   ]
 }
