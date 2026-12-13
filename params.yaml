@@ -26,8 +26,9 @@ train:
   max_samples: 256
   max_features: 1.0
   random_state: 42
-  # Threshold: the validation-score quantile that flags this share of blocks
-  # (no labels involved).
+  # Threshold: the validation-score quantile that flags this share of blocks,
+  # moved up to the midpoint before the next distinct score, so no block sits
+  # exactly on it (no labels involved).
   alert_rate: 0.03
 
 gate:

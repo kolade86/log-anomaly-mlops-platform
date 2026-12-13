@@ -135,8 +135,11 @@ reachable without access controls.
 
 - The model is fitted on the first 90% of train blocks by time, **without labels**.
 - The **threshold** is the score quantile on the last 10% of train blocks
-  (validation) that flags the target alert rate (`train.alert_rate`). It uses
-  no labels either.
+  (validation) that flags the target alert rate (`train.alert_rate`), moved up
+  to the midpoint before the next distinct validation score: the same blocks
+  are flagged, but no block scores exactly the threshold, so a last-bit
+  rounding difference between CPUs can't flip a verdict (stage 13). It uses no
+  labels either.
 - **Held-out is the fixed benchmark.** Every model version is scored on the
   same held-out blocks, so a challenger and the champion are always compared on
   identical data.

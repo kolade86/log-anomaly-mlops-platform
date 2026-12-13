@@ -107,6 +107,18 @@ def test_registration_creates_a_challenger_with_lineage(registry, tmp_path):
     mlflow.pyfunc.load_model(f"models:/{reg.MODEL_NAME}@challenger")
 
 
+def test_the_model_description_names_the_reconciler_and_replaces_an_older_one(registry):
+    client, log = registry
+    client.create_registered_model(
+        reg.MODEL_NAME, description="`champion` = promoted by a person (scripts/promote.py)."
+    )
+    code, _ = do_register(client, log())
+    assert code == 0
+    description = client.get_registered_model(reg.MODEL_NAME).description
+    assert description == reg.MODEL_DESCRIPTION
+    assert "reconciler" in description and "Compose" in description
+
+
 def test_a_failed_gate_creates_nothing(registry):
     client, log = registry
     run_id = log(git_dirty="true")
