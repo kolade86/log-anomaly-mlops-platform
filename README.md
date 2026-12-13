@@ -170,9 +170,11 @@ lineage and gate results as tags. Only aliases are used (`challenger`,
 nothing the second time. Each run gets its gate report as an artifact
 (`gates/gate_report.json`) and `gate_*` tags.
 
-`promote.py` is the local stand-in for promotion. In stage 12, promotion
-becomes "open a PR that pins the version" plus an Argo Rollouts canary, and
-`champion` moves only after a successful rollout.
+`promote.py` is promotion on the local Compose stack. On kind and EKS (stage 12),
+promotion is a PR that pins the version (`scripts/propose_model.sh N`), then an Argo
+Rollouts canary with an analysis on Prometheus; the reconcile CronJob moves `champion`
+only once the rollout is complete ([runbook-eks.md](docs/runbook-eks.md), "Model
+release").
 
 ### How the pipeline runs (Airflow)
 

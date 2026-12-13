@@ -41,6 +41,20 @@ variable "eks_public_access_cidrs" {
   }
 }
 
+variable "admin_cidrs" {
+  description = "Who may reach the API's ALB (HTTP, internet-facing): your own addresses, e.g. [\"<your-ip>/32\"]. Required for the cluster layer; never open to everyone. Personal: put it only in terraform.tfvars (gitignored)."
+  type        = list(string)
+  default     = []
+  validation {
+    condition     = alltrue([for c in var.admin_cidrs : can(cidrhost(c, 0)) && !contains(["0.0.0.0/0", "::/0"], c)])
+    error_message = "admin_cidrs: valid CIDRs, and not 0.0.0.0/0 or ::/0 (the ALB is open only to them)."
+  }
+  validation {
+    condition     = !var.install_argocd || length(var.admin_cidrs) > 0
+    error_message = "admin_cidrs is required to install the cluster layer (the API's ALB accepts only these sources)."
+  }
+}
+
 variable "eks_admin_principal_arns" {
   description = "IAM principals made cluster admin. Empty (the default): the identity running the apply (from the credentials: an assumed-role session counts as its role). Set it only to name other or extra admins, as role or user ARNs; then include yourself. github-terraform is added automatically."
   type        = list(string)

@@ -34,3 +34,12 @@ variable "alerting" {
     region      = string
   })
 }
+
+variable "load_balancer_controller" {
+  description = "The AWS Load Balancer Controller's settings from Terraform: clusterName, region and vpcId (the pods can't read them from IMDS)."
+  type = object({
+    clusterName = string
+    region      = string
+    vpcId       = string
+  })
+}

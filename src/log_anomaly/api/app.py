@@ -181,6 +181,7 @@ def create_app(
         if start_loading:
             loader.start()
         yield
+        loader.stop()  # ends any retry wait
         if capture:
             capture.stop()
 

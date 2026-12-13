@@ -9,6 +9,10 @@ nodeSelector:
 api:
   replicas: 2
   # Model CD: the registry version the API serves on EKS, pinned here in Git. A PR that
-  # changes it is the promotion; Argo CD deploys it. "" means no API pods: use it only in
-  # a new account until its first model is registered (its registry starts empty).
+  # changes it (scripts/propose_model.sh) is the promotion; Argo CD syncs it and the
+  # Rollout runs a canary. In a new account the pods retry until it's registered.
   modelVersion: 1
+# EKS: the AWS Load Balancer Controller's weights (Terraform installs it, and passes
+# canary.alb.inboundCidrs from admin_cidrs)
+canary:
+  trafficRouting: alb

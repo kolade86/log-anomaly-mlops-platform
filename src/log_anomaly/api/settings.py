@@ -27,9 +27,13 @@ class Settings(BaseSettings):
     max_line_length: int = Field(2_048, gt=0)
     max_group_id_length: int = Field(128, gt=0)
 
-    # loading: transient failures (the registry unreachable) are retried
-    load_attempts: int = Field(5, gt=0)
+    # loading: every failure is retried in the background, with exponential backoff
+    # (load_retry_seconds, doubling, at most load_retry_max_seconds), until the assigned
+    # version loads: in a new account the pin can be merged before training has
+    # registered it. 0 attempts: no limit (the default); tests set a limit.
+    load_attempts: int = Field(0, ge=0)
     load_retry_seconds: float = Field(5.0, ge=0)
+    load_retry_max_seconds: float = Field(120.0, ge=0)
 
     # prediction capture to the object store (see capture.py); credentials come
     # from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY, like any boto3 client

@@ -33,6 +33,7 @@ locals {
     { for sa, app in local.app_of : sa => module.iam.app_role_arns[var.app_role_mode == "shared" ? "platform" : app] },
     { "monitoring/kube-prometheus-stack-alertmanager" = module.iam.app_role_arns[local.alerts_role] },
     { "external-secrets/external-secrets" = module.iam.eso_role_arn },
+    { "kube-system/aws-load-balancer-controller" = module.iam.lb_controller_role_arn },
   )
 }
 
@@ -181,6 +182,11 @@ module "cluster" {
     snsTopicArn = module.alerts.topic_arn
     region      = var.region
   }
+  load_balancer_controller = {
+    clusterName = module.eks.cluster_name
+    region      = var.region
+    vpcId       = module.network.vpc_id
+  }
   platform_values = {
     external = { postgres = { externalName = module.rds.endpoint } }
     externalSecrets = {
@@ -196,6 +202,7 @@ module "cluster" {
     secretStore     = local.secret_store
     secretsPrefix   = local.secrets_prefix
     rdsMasterSecret = module.rds.master_secret_arn # db-setup's ExternalSecret (named by RDS)
+    adminCidrs      = var.admin_cidrs              # the only sources the API's ALB accepts
     buckets = {
       dvc         = module.storage.bucket_names["dvc"]
       mlflow      = module.storage.bucket_names["mlflow"]

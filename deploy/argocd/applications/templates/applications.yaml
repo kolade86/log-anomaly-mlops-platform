@@ -15,7 +15,8 @@
 {{- $secrets = dict "store" (required "facts.secretStore is required" $f.secretStore)
       "prefix" (required "facts.secretsPrefix is required" $f.secretsPrefix) }}
 {{- $apps = dict "imageRegistry" (printf "%s/" $reg) "region" $region
-      "captureBucket" $b.capture "dvcBucket" $b.dvc }}
+      "captureBucket" $b.capture "dvcBucket" $b.dvc
+      "canary" (dict "alb" (dict "inboundCidrs" (required "facts.adminCidrs is required (the API's ALB is open only to them)" $f.adminCidrs))) }}
 {{- $mlflow = dict "image" (dict "repository" (printf "%s/log-anomaly/mlflow" $reg))
       "artifactsDestination" (printf "s3://%s" $b.mlflow) "region" $region
       "externalSecrets" (merge (dict "rdsMasterSecret" (required "facts.rdsMasterSecret is required" $f.rdsMasterSecret)) $secrets) }}

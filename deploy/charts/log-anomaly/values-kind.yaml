@@ -4,3 +4,5 @@ nodeSelector:
 api:
   modelVersion: "6"  # the champion
   replicas: 2
+canary:
+  trafficRouting: none  # by replica count: no load balancer on kind

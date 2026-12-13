@@ -1,0 +1,18 @@
+# AWS Load Balancer Controller (chart pinned in deploy/addons.yaml; EKS only, installed by
+# Terraform, which adds clusterName, region and vpcId: the pods can't read them from
+# IMDS, closed to pods by a hop limit of 1). It provisions one ALB, for the API's
+# Ingress (the canary's traffic weights). AWS credentials: EKS Pod Identity, on the
+# service account kube-system/aws-load-balancer-controller.
+replicaCount: 1
+serviceAccount:
+  create: true
+  name: aws-load-balancer-controller
+resources:
+  requests: {cpu: 20m, memory: 96Mi}
+  limits: {cpu: 500m, memory: 256Mi}
+nodeSelector:
+  pool: platform
+# only our Ingress: no LoadBalancer Services here, so no webhook on every Service
+# (with failurePolicy Fail, a controller that's down would block creating any Service)
+enableServiceMutatorWebhook: false
+defaultTargetType: ip

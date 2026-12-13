@@ -65,8 +65,8 @@ variables {
 run "defaults_are_within_the_sandbox" {
   command = plan
   assert {
-    condition     = output.iam_role_count == 6
-    error_message = "shared: 6 roles (cluster, node, eso, platform, and the 2 GitHub roles)."
+    condition     = output.iam_role_count == 7
+    error_message = "shared: 7 roles (cluster, node, eso, lb-controller, platform, and the 2 GitHub roles)."
   }
   assert {
     condition     = output.expected_node_allocatable_memory_mib == 3165
@@ -78,8 +78,8 @@ run "per_app_roles_nine" {
   command = plan
   variables { app_role_mode = "per_app" }
   assert {
-    condition     = output.iam_role_count == 9
-    error_message = "per_app: 9 roles (cluster, node, eso, mlflow, pipeline, api, monitor, and the 2 GitHub roles)."
+    condition     = output.iam_role_count == 10
+    error_message = "per_app: 10 roles, the sandbox's limit (cluster, node, eso, lb-controller, mlflow, pipeline, api, monitor, and the 2 GitHub roles)."
   }
 }
 
@@ -141,8 +141,30 @@ run "the_cluster_layer_needs_a_repo_url" {
   command = plan
   variables {
     install_argocd = true
+    admin_cidrs    = ["203.0.113.10/32"]
   }
   expect_failures = [var.repo_url]
+}
+
+run "the_cluster_layer_needs_admin_cidrs" {
+  command = plan
+  variables {
+    install_argocd = true
+    repo_url       = "https://example.invalid/repo.git"
+  }
+  expect_failures = [var.admin_cidrs]
+}
+
+run "refuses_an_alb_open_to_everyone" {
+  command = plan
+  variables { admin_cidrs = ["203.0.113.10/32", "0.0.0.0/0"] }
+  expect_failures = [var.admin_cidrs]
+}
+
+run "refuses_a_malformed_admin_cidr" {
+  command = plan
+  variables { admin_cidrs = ["203.0.113.10"] }
+  expect_failures = [var.admin_cidrs]
 }
 
 run "the_cluster_layer_plans_without_an_image_tag" {
@@ -150,18 +172,19 @@ run "the_cluster_layer_plans_without_an_image_tag" {
   variables {
     install_argocd = true
     repo_url       = "https://example.invalid/repo.git"
+    admin_cidrs    = ["203.0.113.10/32"]
   }
   assert {
     condition     = length(module.cluster) == 1
     error_message = "install_argocd: the cluster module is planned."
   }
   assert {
-    condition     = join(",", module.cluster[0].fact_names) == "buckets,ecrRegistry,rdsMasterSecret,region,secretStore,secretsPrefix"
+    condition     = join(",", module.cluster[0].fact_names) == "adminCidrs,buckets,ecrRegistry,rdsMasterSecret,region,secretStore,secretsPrefix"
     error_message = "The Applications get only what Git can't know from Terraform; never an image tag (it's in Git)."
   }
   assert {
-    condition     = join(",", keys(module.cluster[0].addon_versions)) == "argo-rollouts,argocd,external-secrets,kube-prometheus-stack"
-    error_message = "EKS: Argo CD, Argo Rollouts, ESO and kube-prometheus-stack (metrics-server is an EKS add-on)."
+    condition     = join(",", keys(module.cluster[0].addon_versions)) == "argo-rollouts,argocd,aws-load-balancer-controller,external-secrets,kube-prometheus-stack"
+    error_message = "EKS: Argo CD, Argo Rollouts, the AWS Load Balancer Controller, ESO and kube-prometheus-stack (metrics-server is an EKS add-on)."
   }
 }
 
@@ -216,8 +239,8 @@ run "alert_email_subscribes_without_a_new_role" {
     error_message = "alert_email set: one email subscription."
   }
   assert {
-    condition     = output.iam_role_count == 6
-    error_message = "Alerts add no IAM role: still 6 (shared)."
+    condition     = output.iam_role_count == 7
+    error_message = "Alerts add no IAM role: still 7 (shared)."
   }
   assert {
     condition     = aws_iam_role_policy.alerts_publish.role == "log-anomaly-platform"
@@ -233,8 +256,8 @@ run "per_app_alerts_use_the_monitor_role" {
   command = plan
   variables { app_role_mode = "per_app" }
   assert {
-    condition     = output.iam_role_count == 9 && aws_iam_role_policy.alerts_publish.role == "log-anomaly-monitor"
-    error_message = "per_app: still 9 roles; Alertmanager publishes with the monitor's role."
+    condition     = output.iam_role_count == 10 && aws_iam_role_policy.alerts_publish.role == "log-anomaly-monitor"
+    error_message = "per_app: still 10 roles; Alertmanager publishes with the monitor's role."
   }
 }
 

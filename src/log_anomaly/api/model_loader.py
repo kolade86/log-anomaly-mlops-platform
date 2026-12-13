@@ -11,10 +11,16 @@ Loading runs in a background thread at startup. The steps, in order:
 5. a warm-up prediction on the model's own input example;
 6. record run_id, parser_version, threshold and loaded_at.
 
-Only then is the state "ready". A failure leaves it "failed" with the reason;
-the process keeps running. Errors that can't fix themselves (no such version,
-gates not passed, code mismatch) fail at once; others (the registry
-unreachable) are retried a few times first.
+Only then is the state "ready". Until then the API isn't ready (no traffic).
+
+Every failure is retried, in the background, with exponential backoff (5 s,
+doubling, at most 2 minutes by default): the state is "retrying", with the
+last error and the next try in the reason. That covers what fixes itself (the
+registry unreachable, or a version pinned in Git before training has
+registered it: a new account) and what needs a person (gates not passed, a code
+mismatch): the pod stays up and not ready, and loads as soon as the cause is
+gone, with no restart. Only with a limit on attempts (load_attempts > 0, for
+tests) does it end "failed".
 """
 
 from __future__ import annotations
@@ -56,12 +62,14 @@ def scoring_files(package: Path) -> list[str]:
     return files
 
 
-# MLflow error codes that retrying can't fix
-PERMANENT_ERRORS = {"RESOURCE_DOES_NOT_EXIST", "INVALID_PARAMETER_VALUE", "PERMISSION_DENIED"}
-
-
 class LoadRefused(Exception):
-    """The assigned version can't be served; retrying won't change that."""
+    """The assigned version can't be served as it is (it's still retried: a person may
+    fix the cause, and the pod then loads it without a restart)."""
+
+
+def backoff(attempt: int, first: float, most: float) -> float:
+    """Seconds before the next try after `attempt` failures: first, doubling, at most `most`."""
+    return min(first * 2 ** (attempt - 1), most) if attempt < 64 else most
 
 
 @dataclass
@@ -125,10 +133,6 @@ def normalise_model_code_path(model_dir: Path) -> str | None:
     pyfunc["model_code_path"] = PureWindowsPath(path).name
     mlmodel.write_text(yaml.safe_dump(conf, sort_keys=False), encoding="utf-8")
     return path
-
-
-def _permanent(exc: Exception) -> bool:
-    return isinstance(exc, LoadRefused) or getattr(exc, "error_code", None) in PERMANENT_ERRORS
 
 
 def load_model(settings: Settings, client) -> LoadedModel:
@@ -200,17 +204,20 @@ def load_model(settings: Settings, client) -> LoadedModel:
 
 
 class ModelLoader:
-    """The model's state: "loading", then "ready" or "failed" (with the reason)."""
+    """The model's state: "loading", "retrying" (with the last error), then "ready";
+    "failed" only when a limit on attempts runs out."""
 
-    def __init__(self, settings: Settings, client=None, on_ready=None, sleep=time.sleep):
+    def __init__(self, settings: Settings, client=None, on_ready=None, sleep=None):
         self.settings = settings
         self._client = client
         self._on_ready = on_ready
-        self._sleep = sleep
+        self._sleep = sleep or self._wait_or_stop
         self.status = "loading"
         self.reason = f"loading {settings.model_name} v{settings.model_version}"
         self.model: LoadedModel | None = None
+        self.attempts = 0
         self._done = threading.Event()
+        self._stop = threading.Event()
 
     @property
     def ready(self) -> bool:
@@ -222,29 +229,45 @@ class ModelLoader:
     def wait(self, timeout: float | None = None) -> bool:
         return self._done.wait(timeout)
 
+    def _wait_or_stop(self, seconds: float) -> None:
+        self._stop.wait(seconds)  # returns at once on stop()
+
+    def stop(self) -> None:
+        """End the retries (process shutdown)."""
+        self._stop.set()
+
     def run(self) -> None:
         from mlflow import MlflowClient
 
         client = self._client or MlflowClient()
-        attempts = self.settings.load_attempts
+        limit = self.settings.load_attempts  # 0: no limit
         try:
-            for attempt in range(1, attempts + 1):
+            while not self._stop.is_set():
+                self.attempts += 1
                 try:
                     model = load_model(self.settings, client)
-                except Exception as exc:  # every failure is reported
+                except Exception as exc:  # every failure is reported, then retried
                     reason = f"{type(exc).__name__}: {exc}".strip()[:500]
-                    if _permanent(exc) or attempt == attempts:
+                    if limit and self.attempts >= limit:
                         self.status, self.reason = "failed", reason
-                        log.error("model not loaded, not ready: %s", reason)
+                        log.error("model not loaded after %d attempts, not ready: %s",
+                                  self.attempts, reason)  # fmt: skip
                         return
-                    self.reason = f"attempt {attempt}/{attempts} failed, retrying: {reason}"
+                    wait = backoff(
+                        self.attempts,
+                        self.settings.load_retry_seconds,
+                        self.settings.load_retry_max_seconds,
+                    )
+                    self.status = "retrying"
+                    self.reason = f"attempt {self.attempts} failed, next in {wait:g} s: {reason}"
                     log.warning("model load %s", self.reason)
-                    self._sleep(self.settings.load_retry_seconds * attempt)
+                    self._sleep(wait)
                     continue
                 self.model, self.status, self.reason = model, "ready", "ready"
                 log.info(
-                    "model %s v%s ready in %.1f s (run %s, parser %s, threshold %.4f)",
-                    model.name, model.version, model.load_seconds, model.run_id,
+                    "model %s v%s ready in %.1f s after %d attempt(s) (run %s, parser %s, "
+                    "threshold %.4f)",
+                    model.name, model.version, model.load_seconds, self.attempts, model.run_id,
                     model.parser_version, model.threshold,
                 )  # fmt: skip
                 if self._on_ready:

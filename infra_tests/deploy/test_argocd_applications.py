@@ -97,9 +97,10 @@ def test_eks_images_come_from_ecr_with_the_tag_git_names():
     tags = set()
     for docs in resources("eks").values():
         for d in docs:
-            if d.get("kind") not in ("Deployment", "StatefulSet", "Job"):
+            if d.get("kind") not in ("Deployment", "StatefulSet", "Job", "Rollout", "CronJob"):
                 continue
-            for c in d["spec"]["template"]["spec"]["containers"]:
+            spec = d["spec"]["jobTemplate"]["spec"] if d["kind"] == "CronJob" else d["spec"]
+            for c in spec["template"]["spec"]["containers"]:
                 if "/log-anomaly/" in c["image"]:
                     assert c["image"].startswith(budget.EKS_FACTS["ecrRegistry"]), c["image"]
                     tags.add(c["image"].rsplit(":", 1)[1])

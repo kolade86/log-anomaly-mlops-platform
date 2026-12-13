@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 
 from conftest import FIXTURE_LINES, ROOT
 from log_anomaly.api import app as api
+from log_anomaly.api.model_loader import backoff as api_backoff
 from log_anomaly.api.settings import SettingsError, load_settings
 from log_anomaly.parsing.lines import block_id
 from log_anomaly.registry import register as reg
@@ -101,6 +102,44 @@ def test_a_version_that_does_not_exist_stays_not_ready(served):
         assert r.status_code == 503 and r.json()["status"] == "failed"
         assert "999" in r.json()["reason"]
         assert http.get("/health/live").status_code == 200  # the process stays up
+
+
+def test_a_version_registered_later_is_loaded_by_the_retries(registry):
+    """A new account: the pin (v1) is merged before training registers v1. The pod
+    retries with backoff, stays not ready meanwhile, and loads v1 once it exists."""
+    client, log = registry
+    s = load_settings(model_version="1", load_retry_seconds=5, load_retry_max_seconds=20)
+    waits, states = [], []
+
+    def sleep(seconds):  # stands in for the wait between tries
+        waits.append(seconds)
+        states.append((loader.status, loader.ready))
+        if len(waits) == 4:  # meanwhile, training registers v1 through the gates
+            assert do_register(client, log())[0] == 0
+
+    loader = api.ModelLoader(s, client=mlflow.MlflowClient(), sleep=sleep)
+    loader.run()
+    assert waits == [5, 10, 20, 20]  # doubling, at most load_retry_max_seconds
+    assert all(st == ("retrying", False) for st in states)  # never ready meanwhile
+    assert loader.ready and loader.attempts == 5 and loader.model.version == "1"
+
+
+def test_while_retrying_the_api_is_not_ready_and_says_why(served):
+    app, loader = make_app("999")
+    loader.settings = load_settings(model_version="999", load_retry_seconds=5)
+    loader._sleep = lambda _s: loader.stop()  # one failure, then stop (shutdown)
+    loader.run()
+    with TestClient(app) as http:
+        r = http.get("/health/ready")
+        body = r.json()
+        assert r.status_code == 503 and body["status"] == "retrying"
+        assert body["reason"].startswith("attempt 1 failed, next in 5 s:")
+        assert "999" in body["reason"]
+
+
+def test_backoff_doubles_up_to_the_most():
+    assert [api_backoff(n, 5, 120) for n in range(1, 8)] == [5, 10, 20, 40, 80, 120, 120]
+    assert api_backoff(10_000, 5, 120) == 120
 
 
 def test_a_version_whose_run_did_not_pass_the_gates_stays_not_ready(registry):

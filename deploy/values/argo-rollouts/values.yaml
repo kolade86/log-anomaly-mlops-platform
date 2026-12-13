@@ -1,6 +1,7 @@
 # Argo Rollouts (chart pinned in deploy/addons.yaml, installed by the bootstrap): the
-# controller only. The canary itself comes in stage 12; here it just has to be installed
-# and healthy.
+# controller only (no dashboard). It runs the API's canary (deploy/charts/log-anomaly:
+# the api Rollout and its AnalysisTemplate); on EKS it sets the ALB weights through the
+# Ingress's annotations (no AWS access of its own).
 controller:
   replicas: 1
   image:

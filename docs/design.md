@@ -78,16 +78,24 @@ New DVC data version (or schedule)
   → Airflow: ingest → parse (Drain3) → features → train → evaluate
   → Gate: F1 ≥ threshold AND no worse than champion
   → MLflow: register vN, alias = challenger   (lineage: data version, commit, run, params, image digest)
-  → You: promote.py --version N  →  alias candidate = vN, opens the pin PR
+  → You: scripts/propose_model.sh N  →  edits only api.modelVersion in values-eks.yaml
+       (refuses unless vN passed the gates); you commit, push and open the PR
   → You merge the PR (the reviewable human gate)
-  → Argo CD syncs → Argo Rollouts canary via ALB weights (10% → 50% → 100%)
-       analysis on Prometheus: error rate, latency, unknown-template rate, F1 on hdfs_replay
-       pass  → post-rollout step sets champion = vN
-       fail  → automatic abort; champion unchanged; candidate cleared
-  → Rollback = revert the pin; the same step moves champion back
+  → Argo CD syncs → the api Rollout starts a canary
+       EKS: ALB weights (AWS Load Balancer Controller);  kind: replica counts
+       25% → analysis → 50% → analysis → 100%   (about 10–11 minutes)
+       analysis, canary pods vs limits and vs stable (Prometheus):
+         5xx rate < 1%, p95 /detect latency < 250 ms (≤ 50 groups: the SLO),
+         anomaly rate within ⅓–3× the stable's, unknown-line rate not above the stable's
+       pass         → full promotion; the reconcile CronJob then sets champion = vN
+       fail         → automatic abort, traffic back on stable; champion unchanged
+       inconclusive → too little traffic to judge: the rollout pauses (never passes by default)
+  → Rollback = git revert of the pin: another canary; champion follows once it completes
 ```
 
-**Promotion and the registry stay consistent:** the `champion` alias moves only *after* production has changed. A scheduled reconcile job (GitHub Actions cron) compares `champion` with the version actually serving, and alerts on any mismatch.
+**Promotion and the registry stay consistent:** the `champion` alias moves only *after* production has changed. A reconcile CronJob (every 2 minutes, in the monitor's image) asks the stable and canary Services which version they serve; only when both serve the same version (the rollout is complete) does it point `champion` there, recording the previous champion as a tag. During a canary, or after an abort, it changes nothing. On the local Compose stack, `scripts/promote.py` sets the alias by hand (there's no canary there).
+
+**The API retries its model:** a pod that can't load its assigned version (not registered yet, registry down) keeps retrying with backoff, not ready meanwhile. A version whose run didn't pass the gates is refused, so a canary pinned to one never gets ready and Argo Rollouts aborts it at the progress deadline (10 minutes).
 
 **What's pinned, and how:**
 - **The model version** is pinned in Git. Normally every replica serves it. During a canary, the stable and canary replicas each serve **their own assigned version**. Every prediction returns and records the version that made it.
