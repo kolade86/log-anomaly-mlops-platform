@@ -27,7 +27,8 @@ rollback, and monitoring against SLOs.
 | 13 | Live traffic: HDFS replay + Kubernetes log shipping | planned |
 | 14 | Continuous training demo | planned |
 | 15 | Reliability: SLOs, load test, HPA, failure tests, backup restore | planned |
-| 16 | README, docs and dated evidence | planned |
+| 16 | Optional: the canary's weights on an ALB on EKS (`enable_alb`) | built and tested offline, not yet run on EKS |
+| 17 | README, docs and dated evidence | planned |
 
 ## Planned stack
 

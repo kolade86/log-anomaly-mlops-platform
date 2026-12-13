@@ -183,11 +183,12 @@ Proven live: EKS + managed node group + Pod Identity add-on + RDS (backups, pass
 | 9 | Terraform AWS layer (two t3.medium On-Demand node groups, prefix delegation, RDS with backups, versioned S3) + Argo CD bootstrap | EKS, RDS, S3 and ECR come up; Argo CD syncs the platform |
 | 10 | Security: Pod Identity, Secrets Manager + ESO, separate DB users per app | no static AWS keys or plain-text passwords anywhere |
 | 11 | App CD: CI pushes the image, then commits its digest; Argo CD deploys | a merge ships by digest, never by a moving tag |
-| 12 | Model CD: `promote.py` → pin PR → Rollouts canary (ALB weights + Prometheus analysis) → champion alias after success; abort; rollback; reconcile job | a good model rolls out; a bad one aborts with the registry unchanged; rollback restores both |
+| 12 | Model CD: `promote.py` → pin PR → Rollouts canary (replica-count split + Prometheus analysis) → champion alias after success; abort; rollback; reconcile job | a good model rolls out; a bad one aborts with the registry unchanged; rollback restores both |
 | 13 | Live traffic: HDFS replay (quality) + Kubernetes log shipping (integration) | live quality metrics per version; cluster logs flowing on their own panels |
 | 14 | CT demo: publish the held-back slice as a new DVC version | the DAG retrains by itself; a new challenger is registered with that data version in its lineage |
 | 15 | Reliability: SLOs, load test, HPA, failure tests (pods, MLflow, the DB connection, a training spike against inference), backup restore | documented results for each scenario |
-| 16 | README + docs + dated evidence, in Project 1's style | a hiring manager gets it in two minutes |
+| 16 | Optional: the canary's weights on an ALB on EKS (Terraform `enable_alb`: AWS Load Balancer Controller, its IAM role, the API's Ingress) | one good-model canary through the ALB (25 → 50 → 100, analysis passes, champion moved); `eks_down.sh` deletes the ALB first |
+| 17 | README + docs + dated evidence, in Project 1's style | a hiring manager gets it in two minutes |
 
 ---
 
