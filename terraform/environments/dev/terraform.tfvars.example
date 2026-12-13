@@ -18,6 +18,10 @@ github = {
   repo_id    = "<repo-id>"
 }
 
+# Alerts: Alertmanager -> SNS -> this address (AWS mails a confirmation link: click it).
+# Personal: put it only in your terraform.tfvars (gitignored), never here.
+alert_email = ""
+
 # --- the second apply ------------------------------------------------------------------
 # First apply: install_argocd = false. Then run the images workflow on main, and set:
 install_argocd  = false # true for the second apply: Argo CD, the add-ons, the Applications

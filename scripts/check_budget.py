@@ -81,6 +81,18 @@ EKS_PLATFORM = {
     "externalSecrets": {"store": "aws-secrets-manager", "region": "us-east-1",
                         "prefix": "log-anomaly/"},
 }  # fmt: skip
+# Terraform's values for kube-prometheus-stack on EKS: Alertmanager's SNS topic
+EKS_ALERTING = {
+    "alerting": {"snsTopicArn": "arn:aws:sns:us-east-1:123456789012:log-anomaly-alerts",
+                 "region": "us-east-1"},
+}  # fmt: skip
+# What every node must run, and what the cluster must have (node and pod metrics, their
+# default alerts): (namespace/name, kind, pools it must cover)
+REQUIRED = [
+    ("monitoring/kube-prometheus-stack-prometheus-node-exporter", "DaemonSet",
+     ("platform", "training")),
+    ("monitoring/kube-prometheus-stack-kube-state-metrics", "Deployment", ("platform",)),
+]  # fmt: skip
 ADDONS = yaml.safe_load((ROOT / "deploy/addons.yaml").read_text())
 # EKS's managed add-ons: pods on our nodes that no chart of ours renders. Requests as the
 # add-ons ship them for 1.37 (estimates where noted; --live measures the real ones).
@@ -149,6 +161,7 @@ class Pod:
     cpu: int  # effective requests: max(sum of containers, largest init container)
     memory: int
     transient: bool = False  # a Job: runs, then frees its requests
+    limits: tuple[int, int] = (0, 0)  # cpu (m), memory (bytes): the containers' sum
     daemon_pools: tuple[str, ...] = ()
     problems: list[str] = field(default_factory=list)
 
@@ -163,6 +176,15 @@ def _resources(container: dict) -> tuple[int, int, list[str]]:
         if what not in d
     ]
     return cpu_m(req.get("cpu", 0)), mem_bytes(req.get("memory", 0)), problems
+
+
+def pod_limits(spec: dict) -> tuple[int, int]:
+    """The containers' limits, summed (what the pod may use; init containers run first)."""
+    cpu = mem = 0
+    for c in spec.get("containers") or []:
+        lim = (c.get("resources") or {}).get("limits") or {}
+        cpu, mem = cpu + cpu_m(lim.get("cpu", 0)), mem + mem_bytes(lim.get("memory", 0))
+    return cpu, mem
 
 
 def pod_requests(spec: dict) -> tuple[int, int, list[str]]:
@@ -238,6 +260,8 @@ def render_bootstrap(env: str) -> list[tuple[str, list[dict]]]:
         for f in ("values.yaml", f"{env}.yaml"):
             if (ROOT / "deploy/values" / name / f).is_file():
                 args += ["-f", f"deploy/values/{name}/{f}"]
+        if env == "eks" and name == "kube-prometheus-stack":
+            args += ["-f", _values_file(name, EKS_ALERTING)]  # after the files, as Terraform
         rendered.append((name, helm_template(args)))
     args = ["platform-base", "deploy/charts/platform-base", "-n", "kube-system",
             "-f", f"deploy/charts/platform-base/values-{env}.yaml"]  # fmt: skip
@@ -349,7 +373,8 @@ def rendered_pods(env: str) -> list[Pod]:
                 continue
             cpu, mem, problems = pod_requests(spec)
             pod = Pod(name, kind, target_pool(spec), replicas, cpu, mem,
-                      transient=kind == "Job", problems=problems)  # fmt: skip
+                      transient=kind == "Job", problems=problems,
+                      limits=pod_limits(spec))  # fmt: skip
             if kind == "DaemonSet":
                 pod.pool = "daemon"
                 pod.daemon_pools = (
@@ -359,13 +384,26 @@ def rendered_pods(env: str) -> list[Pod]:
     return pods
 
 
+def missing_required(pods: list[Pod]) -> list[str]:
+    errors = []
+    for name, kind, pools in REQUIRED:
+        found = [p for p in pods if p.name == name and p.kind == kind]
+        if not found:
+            errors.append(f"{name}: no {kind} rendered (node and pod metrics need it)")
+        elif kind == "DaemonSet" and set(found[0].daemon_pools) != set(pools):
+            errors.append(f"{name}: runs on {found[0].daemon_pools}, must cover {pools}")
+    return errors
+
+
 def report_rendered(pods: list[Pod]) -> list[str]:
-    errors = [f"{p.name}: {x}" for p in pods for x in p.problems]
+    errors = [f"{p.name}: {x}" for p in pods for x in p.problems] + missing_required(pods)
     totals = {pool: [0, 0] for pool in POOLS}
-    print(f"{'workload':58} {'kind':12} {'pool':9} {'n':>3} {'cpu':>7} {'memory':>9}")
+    print(f"{'workload':58} {'kind':12} {'pool':9} {'n':>3} {'cpu':>7} {'memory':>9}"
+          f"  {'limits (cpu, memory)':>20}")  # fmt: skip
     for p in sorted(pods, key=lambda p: (p.pool, -p.memory)):
+        lim = f"{p.limits[0]:>6}m {mib(p.limits[1]):>9}" if any(p.limits) else ""
         print(f"{p.name:58} {p.kind:12} {p.pool:9} {p.replicas:>3} {p.cpu:>6}m "
-              f"{mib(p.memory):>9}{'  (job)' if p.transient else ''}")  # fmt: skip
+              f"{mib(p.memory):>9}  {lim:>20}{'  (job)' if p.transient else ''}")  # fmt: skip
         if p.cpu > NODE_CPU or p.memory > NODE_MEMORY:
             errors.append(f"{p.name}: requests more than one node's allocatable (Pending)")
         if p.transient:

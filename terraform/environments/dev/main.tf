@@ -26,8 +26,12 @@ locals {
     "log-anomaly/api"            = "api"      # prediction capture
     "log-anomaly/monitor"        = "monitor"  # capture, training features, labels
   }
+  # Alertmanager publishes to SNS with the shared role (per_app: the monitor's, which
+  # already handles alerts): no role of its own
+  alerts_role = var.app_role_mode == "shared" ? "platform" : "monitor"
   pod_identities = merge(
     { for sa, app in local.app_of : sa => module.iam.app_role_arns[var.app_role_mode == "shared" ? "platform" : app] },
+    { "monitoring/kube-prometheus-stack-alertmanager" = module.iam.app_role_arns[local.alerts_role] },
     { "external-secrets/external-secrets" = module.iam.eso_role_arn },
   )
 }
@@ -83,6 +87,26 @@ module "iam" {
   app_role_mode      = var.app_role_mode
   buckets            = module.storage.bucket_arns
   secrets_arn_prefix = "arn:${data.aws_partition.current.partition}:secretsmanager:${var.region}:${data.aws_caller_identity.current.account_id}:secret:${local.secrets_prefix}"
+}
+
+# Alertmanager -> SNS -> email (alert_email); no new role: the app role may publish
+module "alerts" {
+  source = "../../modules/alerts"
+  name   = "${local.name}-alerts"
+  email  = var.alert_email
+}
+
+resource "aws_iam_role_policy" "alerts_publish" {
+  name = "alerts-publish"
+  role = module.iam.app_role_names[local.alerts_role]
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "sns:Publish"
+      Resource = module.alerts.topic_arn
+    }]
+  })
 }
 
 module "eks" {
@@ -152,6 +176,11 @@ module "cluster" {
   deploy_dir      = "${local.repo_root}/deploy"
   repo_url        = var.repo_url
   target_revision = var.target_revision
+  # Alertmanager's SNS receiver (kube-prometheus-stack's eks values)
+  alerting = {
+    snsTopicArn = module.alerts.topic_arn
+    region      = var.region
+  }
   platform_values = {
     external = { postgres = { externalName = module.rds.endpoint } }
     externalSecrets = {
@@ -174,7 +203,7 @@ module "cluster" {
       airflowLogs = module.storage.bucket_names["airflow-logs"]
     }
   }
-  depends_on = [module.eks, module.secrets, aws_iam_role_policy.eso_rds_master]
+  depends_on = [module.eks, module.secrets, aws_iam_role_policy.eso_rds_master, aws_iam_role_policy.alerts_publish]
 }
 
 # Argo CD's release keeps its place in the state (it was module.argocd)

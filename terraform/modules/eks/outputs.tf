@@ -18,3 +18,8 @@ output "cluster_security_group_id" {
 output "addon_versions" {
   value = local.addon_version
 }
+
+output "pod_identity_service_accounts" {
+  description = "The service accounts (namespace/name) with a Pod Identity association."
+  value       = sort(keys(aws_eks_pod_identity_association.this))
+}

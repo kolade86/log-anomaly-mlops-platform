@@ -427,7 +427,7 @@ scripts/kind_down.sh               # deletes the cluster only; the registry, run
   [docker/airflow/Dockerfile](docker/airflow/Dockerfile) builds both), plus the
   pipeline's virtualenv. Finished task pods are kept, so `kubectl logs` shows a task's
   output.
-- **The budget is checked.** `scripts/check_budget.py --rendered` (in the deploy-checks workflow) renders every
+- **The budget is checked.** `scripts/check_budget.py --rendered` (in the tests workflow) renders every
   chart and fails on a pod without requests and limits, a pod larger than a node, or a
   pool whose requests exceed its nodes; `--live` does the same for the running cluster.
 
@@ -452,6 +452,23 @@ scripts/clean_local.sh --all       # also delete the kind cluster, the Docker vo
                                    # log-anomaly/* image and tag, the kind node image): the
                                    # data must then be downloaded again
 ```
+
+## CI/CD
+
+Five GitHub workflows ([the details](docs/runbook-eks.md#the-workflows)). Every action
+pinned by commit SHA, least-privilege permissions per job, no stored secrets: AWS
+through OIDC, the account and region from repository variables.
+
+| Workflow | Runs on | Does |
+|---|---|---|
+| `tests` | pushes to any branch but main; pull requests | pytest and pre-commit; chart render, resource budget, promtool, amtool, dashboards; script modes, shellcheck, actionlint. Each job only when its own files changed |
+| `terraform-checks` | pull requests changing `terraform/` | fmt, validate, tflint, `terraform test` |
+| `terraform-plan` | pull requests changing `terraform/`; manual | `terraform plan` against the sandbox (skipped without one) |
+| `terraform-apply` | manual only, with a typed confirmation and an approval | apply or destroy: how a team would run it. **Here Terraform is applied locally** ([runbook](docs/runbook-eks.md)) |
+| `images` | pull requests and pushes to main changing an image input; manual | per image: hadolint, build, checks, Trivy, Syft SBOM; on main: push to ECR, Cosign keyless signature and SBOM attestation, then the new tag committed to the EKS values files, which Argo CD deploys |
+
+On EKS, Alertmanager also sends every alert to an SNS topic that mails you, with the
+severity first in the subject.
 
 ## Docs
 

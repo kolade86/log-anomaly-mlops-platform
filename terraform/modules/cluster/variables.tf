@@ -26,3 +26,11 @@ variable "facts" {
     error_message = "No image tag from Terraform: the tags live in the values files in Git (scripts/set_image_tag.sh)."
   }
 }
+
+variable "alerting" {
+  description = "Alertmanager's SNS receiver: the topic ARN and its region (kube-prometheus-stack's eks values read .Values.alerting)."
+  type = object({
+    snsTopicArn = string
+    region      = string
+  })
+}

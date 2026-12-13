@@ -1,0 +1,115 @@
+name: terraform-apply
+
+# Apply or destroy terraform/environments/dev from GitHub: how the platform would be
+# applied in a team. Here you apply locally (docs/runbook-eks.md, README); this workflow
+# exists for completeness, and you run it only by hand:
+#   1. confirm: the typed confirmation must read "<action> dev" (checked before anything
+#      else, so a typo never reaches the approval);
+#   2. apply: the "terraform-apply" environment (you approve each run) assumes
+#      github-terraform through OIDC, and runs with the inputs of your last local apply
+#      (the applied_inputs output: scripts/ci/tf_env.sh), as a local apply would. The
+#      first apply of an account is always local (GitHub's OIDC trust comes from it).
+#      destroy: deletes the Argo CD Applications first and waits, as scripts/eks_down.sh.
+# Skipped when no sandbox is up (the repository variable AWS_ACCOUNT_ID is empty).
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: apply or destroy
+        type: choice
+        options: [apply, destroy]
+        required: true
+      confirm:
+        description: 'Type "<action> dev" to confirm (e.g. apply dev)'
+        type: string
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: terraform-apply-dev
+  cancel-in-progress: false
+
+jobs:
+  confirm:
+    name: confirm "${{ inputs.action }} dev"
+    if: vars.AWS_ACCOUNT_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    env:
+      ACTION: ${{ inputs.action }}
+      CONFIRM: ${{ inputs.confirm }}
+    steps:
+      - name: The typed confirmation
+        run: |
+          if [ "$CONFIRM" != "$ACTION dev" ]; then
+            echo "::error::Type \"$ACTION dev\" to confirm (got \"$CONFIRM\")."
+            exit 1
+          fi
+
+  apply:
+    name: terraform ${{ inputs.action }} (dev)
+    needs: confirm
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: terraform-apply
+    permissions:
+      contents: read
+      id-token: write  # OIDC token for the AWS role
+    env:
+      ACTION: ${{ inputs.action }}
+      AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e  # v4
+        with:
+          terraform_version: 1.16.0
+          terraform_wrapper: false
+
+      - name: AWS credentials (OIDC, github-terraform role)
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e  # v6
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/log-anomaly-github-terraform
+          role-session-name: terraform-${{ inputs.action }}-${{ github.run_id }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Backend, and the inputs of the last local apply
+        run: bash scripts/ci/tf_env.sh
+
+      - name: Nothing applied yet
+        if: env.APPLIED != 'true'
+        run: |
+          echo "::error::No applied_inputs in the state: the first apply of an account is local (docs/runbook-eks.md)."
+          exit 1
+
+      # as scripts/eks_down.sh: Argo CD removes what it deployed while it still runs
+      - name: "destroy: delete the Argo CD Applications first"
+        if: inputs.action == 'destroy'
+        run: |
+          if aws eks describe-cluster --name log-anomaly >/dev/null 2>&1; then
+            aws eks update-kubeconfig --name log-anomaly >/dev/null
+            kubectl -n argocd delete applications.argoproj.io --all --wait=false || true
+            for _ in $(seq 60); do
+              [ -z "$(kubectl -n argocd get applications.argoproj.io --no-headers 2>/dev/null)" ] && break
+              sleep 15
+            done
+            kubectl -n argocd get applications.argoproj.io 2>/dev/null || true
+          fi
+
+      - name: terraform ${{ inputs.action }}
+        working-directory: terraform/environments/dev
+        run: |
+          set -o pipefail
+          terraform "$ACTION" -input=false -no-color -auto-approve | tee "$RUNNER_TEMP/out.txt"
+          {
+            echo "## terraform $ACTION (dev)"
+            grep -E '^(Apply complete|Destroy complete|No changes)' "$RUNNER_TEMP/out.txt" || true
+          } >> "$GITHUB_STEP_SUMMARY"

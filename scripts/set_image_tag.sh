@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Write our images' tag into the EKS values files (the lines marked "# eks-image-tag"):
-# Argo CD deploys what Git names, and Terraform never passes a tag. Commit the change in a
-# PR. Stage 11: CI runs this and commits it after pushing the images.
+# Argo CD deploys what Git names, and Terraform never passes a tag. The images workflow
+# runs this on main after pushing the images, and commits the change (tag-commit); run
+# it by hand only to deploy another tag (then commit it in a PR).
 #
 #   scripts/set_image_tag.sh [tag]   default: scripts/image_tag.sh (the last commit that
 #                                    changed an image input: what the images workflow pushes)

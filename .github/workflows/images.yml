@@ -1,14 +1,24 @@
 name: images
 
-# Our five images: api, monitor, mlflow, airflow, pipeline (the task pods).
-#   pull request: build each one, run its own checks, scan it with Trivy; nothing pushed.
-#   push to main (an image input changed), or manual: only while a sandbox is up (the
-#     repository variable AWS_ACCOUNT_ID is set; otherwise every job is skipped, no
-#     build-only runs): build, check, scan, then push to ECR (the "build" environment,
-#     the github-build role through OIDC), tagged with scripts/image_tag.sh: the last
-#     commit that changed an image input. Tags are immutable: one already in ECR is skipped.
+# Our five images: api, monitor, mlflow, airflow, pipeline (the task pods). The CI pipeline:
+#   pull request: for each image, hadolint, build, its own checks, Trivy, a Syft SBOM
+#     (a workflow artifact); nothing pushed, no AWS.
+#   push to main (an image input changed), or run by hand on main: the same, then, while
+#     a sandbox is up (the repository variable AWS_ACCOUNT_ID is set; otherwise every AWS
+#     step is skipped):
+#       publish     push to ECR (the "build" environment: github-build through OIDC),
+#                   sign with Cosign, keyless (GitHub's OIDC identity; the signature is
+#                   stored in ECR next to the image), and attach the SBOM as a signed
+#                   attestation; tags are immutable: one already in ECR is skipped;
+#       tag-commit  write the tag into the EKS values files (scripts/set_image_tag.sh)
+#                   and commit it to main, so Argo CD deploys it.
+# The tag (scripts/image_tag.sh): the last commit that changed an image input.
 # The paths are the image inputs of scripts/lib/images.sh: the whole repo except docs,
-# deploy, monitoring, scripts, .github, terraform and infra_tests.
+# deploy, monitoring, scripts, .github, terraform and infra_tests. The tag commit only
+# changes deploy/ (not an image input), and is pushed with GITHUB_TOKEN, whose pushes
+# trigger no workflow: it can't start this one again (infra_tests/repo checks both).
+# Cluster-side verification of the signatures is a production next step
+# (docs/sandbox-tradeoffs.md).
 on:
   pull_request:
     branches: [main]
@@ -48,11 +58,14 @@ concurrency:
   group: images-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  HADOLINT_IMAGE: hadolint/hadolint:v2.16.1@sha256:e34c5043282e5d76212d5aff8e0cf002fb9348d6ccf19bd487b4a4675a16ff6d
+  TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+  SYFT_IMAGE: anchore/syft:v1.57.2@sha256:e97e20b6e6d1699c60296b66ab337941724f9bd06ac279d893eda89601fc4b2a
+
 jobs:
-  # every other job needs this one: skipped here, skipped everywhere
   tag:
     name: image tag
-    if: github.event_name == 'pull_request' || vars.AWS_ACCOUNT_ID != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -73,7 +86,7 @@ jobs:
           echo "Image tag: \`$tag\`" >> "$GITHUB_STEP_SUMMARY"
 
   build:
-    name: ${{ matrix.name }} (build, checks, Trivy)
+    name: ${{ matrix.name }} (hadolint, build, checks, Trivy, SBOM)
     needs: tag
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -90,13 +103,18 @@ jobs:
           - {name: pipeline, file: docker/airflow/Dockerfile, context: ., target: pipeline, gate: false}
     env:
       IMAGE: log-anomaly/${{ matrix.name }}:${{ needs.tag.outputs.tag }}
-      TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+      NAME: ${{ matrix.name }}
+      DOCKERFILE: ${{ matrix.file }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
         with:
           persist-credentials: false
+
+      # fails on warnings; a justified exception is an inline `# hadolint ignore=` comment
+      - name: hadolint (pinned image)
+        run: docker run --rm -i "$HADOLINT_IMAGE" hadolint --failure-threshold warning - < "$DOCKERFILE"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4
@@ -155,8 +173,16 @@ jobs:
             bash -c "pip install -q --target /tmp/pt pytest==9.2.0 && \
                      PYTHONPATH=/tmp/pt python -m pytest -q -p no:cacheprovider /opt/airflow/tests-dags"
 
+      # Comparable numbers. `docker image ls` isn't one: with Docker's containerd image
+      # store it counts the compressed layers on top of the unpacked ones. These are the
+      # unpacked layers (what a node stores) and their gzip size (about what it pulls).
       - name: Size
-        run: docker image ls "$IMAGE" --format '{{.Repository}}:{{.Tag}} {{.Size}}' | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          unpacked=$(docker image inspect "$IMAGE" --format '{{.Size}}')
+          pulled=$(docker save "$IMAGE" | gzip -1 | wc -c)
+          store=$(docker info --format '{{.Driver}}')
+          printf '%s: unpacked %d MB, compressed ~%d MB (Docker storage: %s)\n' "$IMAGE" \
+            $((unpacked / 1000000)) $((pulled / 1000000)) "$store" | tee -a "$GITHUB_STEP_SUMMARY"
 
       # Trivy runs from its image, pinned by digest (not a third-party action).
       - name: Trivy, report HIGH and CRITICAL
@@ -175,9 +201,24 @@ jobs:
             image --scanners vuln --severity CRITICAL --ignore-unfixed --skip-db-update \
             --exit-code 1 "$IMAGE"
 
+      # Syft, from its image pinned by digest: every package in the image, as SPDX JSON
+      - name: SBOM (Syft, SPDX JSON)
+        run: |
+          mkdir -p sbom
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$SYFT_IMAGE" \
+            "docker:$IMAGE" -o spdx-json > "sbom/$NAME.spdx.json"
+          jq -r '"SBOM: \(.packages | length) packages"' "sbom/$NAME.spdx.json" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: sbom-${{ matrix.name }}
+          path: sbom/${{ matrix.name }}.spdx.json
+          retention-days: 30
+
   serve-deps:
     name: Slim serving install (clean virtualenv)
-    if: github.event_name == 'pull_request' || vars.AWS_ACCOUNT_ID != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -197,16 +238,16 @@ jobs:
           /tmp/serve/bin/pip install -q ".[serve]"
           /tmp/serve/bin/python scripts/check_serve_deps.py
 
-  push:
-    name: push ${{ matrix.name }} to ECR
+  publish:
+    name: push, sign and attest ${{ matrix.name }} (ECR)
     needs: [tag, build, serve-deps]
-    if: github.event_name != 'pull_request' && vars.AWS_ACCOUNT_ID != ''
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.AWS_ACCOUNT_ID != ''
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: build
     permissions:
       contents: read
-      id-token: write  # OIDC token for the AWS role
+      id-token: write  # OIDC: the AWS role, and Cosign's keyless signing identity
     strategy:
       fail-fast: false
       matrix:
@@ -218,6 +259,7 @@ jobs:
           - {name: pipeline, file: docker/airflow/Dockerfile, context: ., target: pipeline}
     env:
       TAG: ${{ needs.tag.outputs.tag }}
+      NAME: ${{ matrix.name }}
       REPOSITORY: log-anomaly/${{ matrix.name }}
       REGISTRY: ${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION }}.amazonaws.com
 
@@ -239,7 +281,7 @@ jobs:
         run: |
           if aws ecr describe-images --repository-name "$REPOSITORY" --image-ids "imageTag=$TAG" >/dev/null 2>&1; then
             echo "present=true" >> "$GITHUB_OUTPUT"
-            echo "$REPOSITORY:$TAG already in ECR, skipped" >> "$GITHUB_STEP_SUMMARY"
+            echo "$REPOSITORY:$TAG already in ECR (pushed, signed and attested then): skipped" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
@@ -254,6 +296,7 @@ jobs:
 
       # the same build as the scanned one: same inputs, layers from the same cache
       - name: Build and push
+        id: push
         if: steps.present.outputs.present == 'false'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7
         with:
@@ -267,6 +310,75 @@ jobs:
           provenance: false
           cache-from: type=gha,scope=${{ matrix.name }}
 
+      - name: Set up Cosign
+        if: steps.present.outputs.present == 'false'
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
+        with:
+          cosign-release: v3.1.6
+
+      - name: The SBOM from the build job
+        if: steps.present.outputs.present == 'false'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: sbom-${{ matrix.name }}
+          path: sbom
+
+      # keyless: a short-lived certificate for this workflow's GitHub OIDC identity
+      # (Fulcio), logged in Rekor; the signature and the attestation go to ECR, by digest
+      - name: Sign (Cosign, keyless) and attach the SBOM
+        if: steps.present.outputs.present == 'false'
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          ref="$REGISTRY/$REPOSITORY@$DIGEST"
+          cosign sign --yes "$ref"
+          cosign attest --yes --type spdxjson --predicate "sbom/$NAME.spdx.json" "$ref"
+          echo "$REPOSITORY:$TAG ($DIGEST): pushed, signed, SBOM attested" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Log out
         if: always() && steps.present.outputs.present == 'false'
         run: docker logout "$REGISTRY" || true
+
+  # Argo CD deploys what Git names: write the pushed tag into the EKS values files and
+  # commit it to main. GITHUB_TOKEN: its pushes start no workflow, and the files are in
+  # deploy/ (not an image input), so this commit can't start images again ([skip ci] too).
+  tag-commit:
+    name: commit the image tag to main
+    needs: [tag, publish]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.AWS_ACCOUNT_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write  # this job only: push the tag commit
+    env:
+      TAG: ${{ needs.tag.outputs.tag }}
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
+        with:
+          ref: main
+          fetch-depth: 0  # scripts/lib/images.sh reads the history
+          token: ${{ github.token }}
+          persist-credentials: true  # the push below, with GITHUB_TOKEN
+
+      - name: Write the tag
+        run: bash scripts/set_image_tag.sh "$TAG"
+
+      # If main gets branch protection, a direct push is refused: switch this step to
+      # open a pull request instead (push a branch, then `gh pr create` with GH_TOKEN,
+      # and pull-requests: write on this job).
+      - name: Commit and push to main
+        run: |
+          if git diff --quiet; then
+            echo "The values files already name $TAG: nothing to commit" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -am "chore(deploy): image tag $TAG [skip ci]"
+          for attempt in 1 2 3; do
+            git push origin HEAD:main && break
+            [ "$attempt" = 3 ] && exit 1
+            git pull -q --rebase origin main  # main moved on: replay the tag commit on it
+          done
+          echo "Committed image tag $TAG to main" >> "$GITHUB_STEP_SUMMARY"

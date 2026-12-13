@@ -29,6 +29,16 @@ output "bucket_names" {
   value = module.storage.bucket_names
 }
 
+output "alerts_topic_arn" {
+  description = "Alertmanager publishes here (SNS); alert_email gets it by mail once confirmed."
+  value       = module.alerts.topic_arn
+}
+
+output "alerts_email_subscribed" {
+  description = "Whether an email subscription exists: confirm it from the mail AWS sends."
+  value       = module.alerts.email_subscribed
+}
+
 output "addon_versions" {
   description = "The add-on versions installed (pin the defaulted ones in addon_versions)."
   value       = module.eks.addon_versions
@@ -79,7 +89,8 @@ output "github_terraform_role_arn" {
 # The terraform-plan workflow plans the pull request's code with the inputs of the last
 # local apply, read from here: it computes none of its own.
 output "applied_inputs" {
-  description = "The variables of the last apply, for the terraform-plan workflow."
+  description = "The variables of the last apply, for the terraform-plan and terraform-apply workflows (sensitive: alert_email; scripts/ci/tf_env.sh masks it in the logs)."
+  sensitive   = true
   value = {
     region                   = var.region
     github                   = var.github
@@ -89,5 +100,6 @@ output "applied_inputs" {
     install_argocd           = var.install_argocd
     repo_url                 = var.repo_url
     target_revision          = var.target_revision
+    alert_email              = var.alert_email
   }
 }

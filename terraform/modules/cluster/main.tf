@@ -58,7 +58,8 @@ resource "helm_release" "kube_prometheus_stack" {
   repository = local.addons["kube-prometheus-stack"].repo
   chart      = local.addons["kube-prometheus-stack"].chart
   version    = local.addons["kube-prometheus-stack"].version
-  values     = local.addon_values["kube-prometheus-stack"]
+  # the add-on's values, then the SNS topic (eks.yaml's Alertmanager receiver)
+  values     = concat(local.addon_values["kube-prometheus-stack"], [yamlencode({ alerting = var.alerting })])
   wait       = true
   timeout    = 900
   depends_on = [helm_release.platform_base]
