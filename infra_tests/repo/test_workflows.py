@@ -201,14 +201,35 @@ def test_the_images_workflow_builds_checks_and_publishes_every_image():
     assert "refs/heads/main" in publish["if"] and "pull_request" in publish["if"]
     run = " ".join(s.get("run", "") for s in publish["steps"])
     assert "cosign sign --yes" in run and "--key" not in run  # keyless
-    assert "cosign attest --yes --type spdxjson" in run  # the SBOM, attached in ECR
+    # the full SBOM as an OCI referrer in ECR (ORAS); Rekor gets only a small attestation
+    assert "oras attach --artifact-type application/spdx+json" in run
+    assert "--distribution-spec v1.1-referrers-api" in run  # never the tag fallback
+    assert "cosign attest --yes --type custom --predicate sbom/predicate.json" in run
+    assert "--type spdxjson" not in run  # the whole SBOM in Rekor: Airflow's fails
+
+
+def test_oras_runs_from_its_pinned_image_with_its_own_login():
+    wf = load("images.yml")
+    assert "@sha256:" in wf["env"]["ORAS_IMAGE"]
+    steps = {s.get("name"): s for s in wf["jobs"]["publish"]["steps"]}
+    setup = steps["Set up ORAS"]["run"]
+    assert '"$ORAS_IMAGE"' in setup and '"$RUNNER_TEMP/oras/auth:/root/.docker"' in setup
+    assert "--password-stdin" in setup and "GITHUB_PATH" in setup
+    names = list(steps)
+    assert names.index("Log in to ECR") < names.index("Set up ORAS")
+    assert names.index("Set up ORAS") < names.index("Already in ECR, signed and attested?")
+    assert 'rm -rf "$RUNNER_TEMP/oras/auth"' in steps["Log out"]["run"]
 
 
 def test_signing_is_retried_and_a_rerun_signs_an_image_pushed_unsigned():
     """Stage 9: a Rekor error after the push; the re-run found the tag and skipped."""
     steps = {s.get("name"): s for s in load("images.yml")["jobs"]["publish"]["steps"]}
     present = steps["Already in ECR, signed and attested?"]
-    assert "cosign verify " in present["run"] and "cosign verify-attestation" in present["run"]
+    assert "cosign verify " in present["run"]
+    assert "cosign verify-attestation --type custom" in present["run"]
+    # the referrer the attestation names: attached to this image, holding that SBOM
+    assert "oras manifest fetch" in present["run"]
+    assert ".subject.digest == $d and .layers[0].digest == $s" in present["run"]
     assert "refs/heads/main" in present["env"]["IDENTITY"]  # only this workflow, on main
     assert steps["Build and push"]["if"] == "steps.present.outputs.present == 'false'"
     sign = steps["Sign (Cosign, keyless) and attach the SBOM"]

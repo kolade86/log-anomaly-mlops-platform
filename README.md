@@ -468,7 +468,7 @@ through OIDC, the account and region from repository variables.
 | `terraform-checks` | pull requests changing `terraform/` | fmt, validate, tflint, `terraform test` |
 | `terraform-plan` | pull requests changing `terraform/`; manual | `terraform plan` against the sandbox (skipped without one) |
 | `terraform-apply` | manual only, with a typed confirmation and an approval | apply or destroy: how a team would run it. **Here Terraform is applied locally** ([runbook](docs/runbook-eks.md)) |
-| `images` | pull requests and pushes to main changing an image input; manual | per image: hadolint, build, checks, Trivy, Syft SBOM; on main: push to ECR, Cosign keyless signature and SBOM attestation, then the new tag committed to the EKS values files, which Argo CD deploys |
+| `images` | pull requests and pushes to main changing an image input; manual | per image: hadolint, build, checks, Trivy, Syft SBOM; on main: push to ECR, Cosign keyless signature, the SBOM attached in ECR (ORAS, an OCI referrer) and its sha256 attested, then the new tag committed to the EKS values files, which Argo CD deploys |
 
 On EKS, Alertmanager also sends every alert to an SNS topic that mails you, with the
 severity first in the subject.

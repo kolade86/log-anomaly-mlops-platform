@@ -8,8 +8,11 @@ name: images
 #     step is skipped):
 #       publish     push to ECR (the "build" environment: github-build through OIDC),
 #                   sign with Cosign, keyless (GitHub's OIDC identity; the signature is
-#                   stored in ECR next to the image), and attach the SBOM as a signed
-#                   attestation; tags are immutable: one already in ECR is skipped;
+#                   stored in ECR next to the image), attach the full SBOM to the image
+#                   in ECR as an OCI referrer (ORAS), and attest the SBOM's sha256 and
+#                   referrer digest (a small Cosign attestation: an SBOM attestation of
+#                   Airflow, ~32 MB, fails on the public Rekor log); tags are immutable:
+#                   one already in ECR, signed and attested is skipped;
 #       tag-commit  write the tag into the EKS values files (scripts/set_image_tag.sh)
 #                   and commit it to main, so Argo CD deploys it.
 # The tag (scripts/image_tag.sh): the last commit that changed an image input.
@@ -62,6 +65,7 @@ env:
   HADOLINT_IMAGE: hadolint/hadolint:v2.16.1@sha256:e34c5043282e5d76212d5aff8e0cf002fb9348d6ccf19bd487b4a4675a16ff6d
   TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
   SYFT_IMAGE: anchore/syft:v1.57.2@sha256:e97e20b6e6d1699c60296b66ab337941724f9bd06ac279d893eda89601fc4b2a
+  ORAS_IMAGE: ghcr.io/oras-project/oras:v1.4.0@sha256:5fabb4e523de1781443c227fca62782a51aeacd044413c07f54dc64935d7f013
 
 jobs:
   tag:
@@ -247,7 +251,7 @@ jobs:
           /tmp/serve/bin/python scripts/check_serve_deps.py
 
   publish:
-    name: push, sign and attest ${{ matrix.name }} (ECR)
+    name: push, sign, attach the SBOM and attest ${{ matrix.name }} (ECR)
     needs: [tag, build, serve-deps]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.AWS_ACCOUNT_ID != ''
     runs-on: ubuntu-latest
@@ -292,24 +296,56 @@ jobs:
         with:
           cosign-release: v3.1.6
 
+      # ORAS from its image, pinned by digest (as Syft and Trivy), behind an `oras` wrapper:
+      # the working directory is mounted at /workspace (the image's workdir); its own ECR
+      # login in $RUNNER_TEMP, mounted where ORAS keeps it (/root/.docker/config.json)
+      - name: Set up ORAS
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/oras/bin" "$RUNNER_TEMP/oras/auth"
+          cat > "$RUNNER_TEMP/oras/bin/oras" <<'EOF'
+          #!/usr/bin/env bash
+          exec docker run --rm -i -v "$RUNNER_TEMP/oras/auth:/root/.docker" -v "$PWD:/workspace" \
+            "$ORAS_IMAGE" "$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/oras/bin/oras"
+          echo "$RUNNER_TEMP/oras/bin" >> "$GITHUB_PATH"
+          aws ecr get-login-password \
+            | "$RUNNER_TEMP/oras/bin/oras" login --username AWS --password-stdin "$REGISTRY"
+
       # Tags are immutable, so a pushed tag is never pushed again. But a push can
       # succeed and signing fail (stage 9: a Rekor error): a re-run must still sign
-      # and attest, so "done" means pushed AND verified (signature and SBOM
-      # attestation from this workflow on main).
+      # and attest, so "done" means pushed AND verified: the signature and the SBOM
+      # attestation from this workflow on main, and the SBOM referrer it names (in ECR,
+      # attached to this image, holding the attested sha256).
       - name: Already in ECR, signed and attested?
         id: present
         env:
           IDENTITY: ^https://github\.com/${{ github.repository }}/\.github/workflows/images\.yml@refs/heads/main$
           ISSUER: https://token.actions.githubusercontent.com
         run: |
+          set -o pipefail
+          verify=(--certificate-identity-regexp "$IDENTITY" --certificate-oidc-issuer "$ISSUER")
+          # the attested SBOM referrer exists, is attached to the image and holds that SBOM
+          sbom_referrer_ok() {
+            local ref=$1 digest=$2 att referrer sha manifest
+            att=$(cosign verify-attestation --type custom "${verify[@]}" "$ref" 2>/dev/null \
+              | jq -rs 'last | .payload | @base64d | fromjson | .predicate
+                        | if has("Data") then .Data | fromjson else . end') || return 1
+            referrer=$(jq -r '.sbomReferrer // empty' <<<"$att")
+            sha=$(jq -r '.sbomSha256 // empty' <<<"$att")
+            [ -n "$referrer" ] && [ -n "$sha" ] || return 1
+            manifest=$(oras manifest fetch "$REGISTRY/$REPOSITORY@$referrer") || return 1
+            jq -e --arg d "$digest" --arg s "sha256:$sha" \
+              '.subject.digest == $d and .layers[0].digest == $s' <<<"$manifest" >/dev/null
+          }
           if digest=$(aws ecr describe-images --repository-name "$REPOSITORY" --image-ids "imageTag=$TAG" \
               --query 'imageDetails[0].imageDigest' --output text 2>/dev/null); then
             echo "present=true" >> "$GITHUB_OUTPUT"
             echo "digest=$digest" >> "$GITHUB_OUTPUT"
             ref="$REGISTRY/$REPOSITORY@$digest"
-            verify=(--certificate-identity-regexp "$IDENTITY" --certificate-oidc-issuer "$ISSUER")
             if cosign verify "${verify[@]}" "$ref" >/dev/null 2>&1 &&
-               cosign verify-attestation --type spdxjson "${verify[@]}" "$ref" >/dev/null 2>&1; then
+               sbom_referrer_ok "$ref" "$digest"; then
               echo "signed=true" >> "$GITHUB_OUTPUT"
               echo "$REPOSITORY:$TAG already in ECR, signed and attested: skipped" >> "$GITHUB_STEP_SUMMARY"
             else
@@ -352,11 +388,16 @@ jobs:
       # (Fulcio), logged in Rekor; the signature and the attestation go to ECR, by digest.
       # Sigstore (Fulcio, Rekor) errors are usually transient: each command gets 3 tries,
       # 15 s then 45 s apart. A repeated signature is harmless (the same image, signed twice).
+      # The full SBOM goes to ECR as an OCI referrer of the image (ORAS, the Referrers API:
+      # untagged, so immutable tags don't apply; ECR expires it with its image). Rekor logs
+      # only a small attestation: the SBOM's sha256 and the referrer's digest. A re-run
+      # attaches the SBOM again; the attestation names the new referrer.
       - name: Sign (Cosign, keyless) and attach the SBOM
         if: steps.present.outputs.signed == 'false'
         env:
           DIGEST: ${{ steps.push.outputs.digest || steps.present.outputs.digest }}
         run: |
+          set -o pipefail
           retry() {
             local try=1 wait=15
             until "$@"; do
@@ -371,12 +412,26 @@ jobs:
           }
           ref="$REGISTRY/$REPOSITORY@$DIGEST"
           retry cosign sign --yes "$ref"
-          retry cosign attest --yes --type spdxjson --predicate "sbom/$NAME.spdx.json" "$ref"
-          echo "$REPOSITORY:$TAG ($DIGEST): pushed, signed, SBOM attested" >> "$GITHUB_STEP_SUMMARY"
+          referrer=$(cd sbom && oras attach --artifact-type application/spdx+json \
+            --distribution-spec v1.1-referrers-api --format go-template --template '{{.digest}}' \
+            "$ref" "$NAME.spdx.json:application/spdx+json")
+          if ! [[ $referrer =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::oras attach printed no referrer digest: $referrer"
+            exit 1
+          fi
+          sha=$(sha256sum "sbom/$NAME.spdx.json" | cut -d' ' -f1)
+          jq -n --arg sha "$sha" --arg referrer "$referrer" \
+            '{sbomSha256: $sha, sbomReferrer: $referrer, sbomMediaType: "application/spdx+json"}' \
+            > sbom/predicate.json
+          retry cosign attest --yes --type custom --predicate sbom/predicate.json "$ref"
+          echo "$REPOSITORY:$TAG ($DIGEST): pushed, signed; SBOM (sha256 $sha) attached as" \
+            "referrer $referrer and attested" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Log out
         if: always()
-        run: docker logout "$REGISTRY" || true
+        run: |
+          docker logout "$REGISTRY" || true
+          rm -rf "$RUNNER_TEMP/oras/auth"
 
   # Argo CD deploys what Git names: write the pushed tag into the EKS values files and
   # commit it to main. GITHUB_TOKEN: its pushes start no workflow, and the files are in
