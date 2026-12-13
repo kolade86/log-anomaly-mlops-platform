@@ -4,7 +4,7 @@
 # endpoint, no keys. The backend store URI (RDS, sslmode=require) is in the mlflow
 # Secret (ESO).
 image:
-  tag: "8dc67db991f7"  # eks-image-tag
+  tag: "6e9153109827"  # eks-image-tag
 s3EndpointUrl: ""
 nodeSelector:
   pool: platform
