@@ -1,10 +1,10 @@
 # Apache Airflow on kind: our images, built and loaded by scripts/kind_images.sh.
 defaultAirflowRepository: log-anomaly/airflow
-defaultAirflowTag: "2498503427fb"  # kind-image-tag
+defaultAirflowTag: "9eb29f0c6956"  # kind-image-tag
 images:
   pod_template:  # the KubernetesExecutor's task pods
     repository: log-anomaly/pipeline
-    tag: "2498503427fb"  # kind-image-tag
+    tag: "9eb29f0c6956"  # kind-image-tag
 
 config:
   kubernetes_executor:
