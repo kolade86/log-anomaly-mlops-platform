@@ -12,7 +12,9 @@ api:
   # changes it (scripts/propose_model.sh) is the promotion; Argo CD syncs it and the
   # Rollout runs a canary. In a new account the pods retry until it's registered.
   modelVersion: 1
-# EKS: the AWS Load Balancer Controller's weights (Terraform installs it, and passes
-# canary.alb.inboundCidrs from admin_cidrs)
+# EKS: by replica count, as on kind. Stage 16 (Terraform enable_alb, optional) installs
+# the AWS Load Balancer Controller and passes trafficRouting: alb and the ALB's
+# inboundCidrs (admin_cidrs) to the Application. Built and tested offline, not yet run
+# on EKS.
 canary:
-  trafficRouting: alb
+  trafficRouting: none

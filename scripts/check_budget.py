@@ -75,7 +75,7 @@ EKS_FACTS = {
     "secretStore": "aws-secrets-manager",
     "secretsPrefix": "log-anomaly/",
     "rdsMasterSecret": "arn:aws:secretsmanager:us-east-1:123456789012:secret:rds!db-example",
-    "adminCidrs": ["203.0.113.0/24"],
+    "alb": {"inboundCidrs": ["203.0.113.0/24"]},  # enable_alb (stage 16): counted
 }  # fmt: skip
 EKS_PLATFORM = {
     "external": {"postgres": {"externalName": "log-anomaly.example.us-east-1.rds.amazonaws.com"}},

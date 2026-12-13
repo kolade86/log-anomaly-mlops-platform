@@ -2,7 +2,8 @@
 # builds (the Applications), and the bootstrap installs everything else. In order:
 # Argo CD, External Secrets Operator, platform-base (the namespaces, priority classes,
 # external services and the ClusterSecretStore), kube-prometheus-stack, Argo Rollouts and
-# the AWS Load Balancer Controller, then the Applications. The same charts and values as scripts/kind_up.sh on kind; the
+# (stage 16, when load_balancer_controller is set) the AWS Load Balancer Controller, then
+# the Applications. The same charts and values as scripts/kind_up.sh on kind; the
 # add-ons are pinned once, in deploy/addons.yaml.
 
 locals {
@@ -76,10 +77,12 @@ resource "helm_release" "argo_rollouts" {
   wait             = true
 }
 
-# The API's ALB (its Ingress, canary.trafficRouting: alb). Its role comes through Pod
-# Identity (kube-system/aws-load-balancer-controller); the cluster, region and VPC are
-# given, as the pods can't reach IMDS.
+# Stage 16 (optional): the API's ALB (its Ingress, canary.trafficRouting: alb). Only when
+# load_balancer_controller is set (enable_alb). Its role comes through Pod Identity
+# (kube-system/aws-load-balancer-controller); the cluster, region and VPC are given, as
+# the pods can't reach IMDS.
 resource "helm_release" "aws_load_balancer_controller" {
+  count      = var.load_balancer_controller == null ? 0 : 1
   name       = "aws-load-balancer-controller"
   namespace  = local.addons["aws-load-balancer-controller"].namespace
   repository = local.addons["aws-load-balancer-controller"].repo

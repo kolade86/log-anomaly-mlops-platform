@@ -15,8 +15,12 @@
 {{- $secrets = dict "store" (required "facts.secretStore is required" $f.secretStore)
       "prefix" (required "facts.secretsPrefix is required" $f.secretsPrefix) }}
 {{- $apps = dict "imageRegistry" (printf "%s/" $reg) "region" $region
-      "captureBucket" $b.capture "dvcBucket" $b.dvc
-      "canary" (dict "alb" (dict "inboundCidrs" (required "facts.adminCidrs is required (the API's ALB is open only to them)" $f.adminCidrs))) }}
+      "captureBucket" $b.capture "dvcBucket" $b.dvc }}
+{{- /* stage 16 (Terraform enable_alb): the canary's weights on an ALB open only to these */}}
+{{- with $f.alb }}
+{{- $_ := set $apps "canary" (dict "trafficRouting" "alb"
+      "alb" (dict "inboundCidrs" (required "facts.alb.inboundCidrs is required" .inboundCidrs))) }}
+{{- end }}
 {{- $mlflow = dict "image" (dict "repository" (printf "%s/log-anomaly/mlflow" $reg))
       "artifactsDestination" (printf "s3://%s" $b.mlflow) "region" $region
       "externalSecrets" (merge (dict "rdsMasterSecret" (required "facts.rdsMasterSecret is required" $f.rdsMasterSecret)) $secrets) }}

@@ -41,8 +41,14 @@ variable "eks_public_access_cidrs" {
   }
 }
 
+variable "enable_alb" {
+  description = "Stage 16 (optional): the AWS Load Balancer Controller, its IAM role (7 roles shared, 10 per_app) and an ALB for the API's canary weights. Off (the default): the canary splits by replica count, as on kind (6 roles). Built and tested offline, not yet run on EKS."
+  type        = bool
+  default     = false
+}
+
 variable "admin_cidrs" {
-  description = "Who may reach the API's ALB (HTTP, internet-facing): your own addresses, e.g. [\"<your-ip>/32\"]. Required for the cluster layer; never open to everyone. Personal: put it only in terraform.tfvars (gitignored)."
+  description = "With enable_alb: who may reach the API's ALB (HTTP, internet-facing): your own addresses, e.g. [\"<your-ip>/32\"]. Never open to everyone. Personal: put it only in terraform.tfvars (gitignored)."
   type        = list(string)
   default     = []
   validation {
@@ -50,8 +56,8 @@ variable "admin_cidrs" {
     error_message = "admin_cidrs: valid CIDRs, and not 0.0.0.0/0 or ::/0 (the ALB is open only to them)."
   }
   validation {
-    condition     = !var.install_argocd || length(var.admin_cidrs) > 0
-    error_message = "admin_cidrs is required to install the cluster layer (the API's ALB accepts only these sources)."
+    condition     = !(var.install_argocd && var.enable_alb) || length(var.admin_cidrs) > 0
+    error_message = "admin_cidrs is required with enable_alb (the API's ALB accepts only these sources)."
   }
 }
 

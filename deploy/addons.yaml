@@ -42,9 +42,11 @@ metrics-server:
   namespace: kube-system
   envs: [kind]
 
-# EKS only: the API's canary splits traffic with ALB weights (deploy/charts/log-anomaly,
-# canary.trafficRouting: alb); kind splits by replica count. Its own IAM role, via Pod
-# Identity (terraform/modules/iam: the controller's published policy).
+# Stage 16 (optional): EKS only, and only with Terraform's enable_alb: the API's canary
+# then splits traffic with ALB weights (deploy/charts/log-anomaly, canary.trafficRouting:
+# alb); otherwise, as on kind, by replica count. Its own IAM role, via Pod Identity
+# (terraform/modules/iam: the controller's published policy). Built and tested offline,
+# not yet run on EKS.
 aws-load-balancer-controller:
   repo: https://aws.github.io/eks-charts
   chart: aws-load-balancer-controller

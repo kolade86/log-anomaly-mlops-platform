@@ -33,7 +33,8 @@ locals {
     { for sa, app in local.app_of : sa => module.iam.app_role_arns[var.app_role_mode == "shared" ? "platform" : app] },
     { "monitoring/kube-prometheus-stack-alertmanager" = module.iam.app_role_arns[local.alerts_role] },
     { "external-secrets/external-secrets" = module.iam.eso_role_arn },
-    { "kube-system/aws-load-balancer-controller" = module.iam.lb_controller_role_arn },
+    # stage 16 (enable_alb): the AWS Load Balancer Controller
+    { for sa, arn in { "kube-system/aws-load-balancer-controller" = module.iam.lb_controller_role_arn } : sa => arn if var.enable_alb },
   )
 }
 
@@ -87,6 +88,7 @@ module "iam" {
   name               = local.name
   app_role_mode      = var.app_role_mode
   buckets            = module.storage.bucket_arns
+  lb_controller      = var.enable_alb
   secrets_arn_prefix = "arn:${data.aws_partition.current.partition}:secretsmanager:${var.region}:${data.aws_caller_identity.current.account_id}:secret:${local.secrets_prefix}"
 }
 
@@ -182,11 +184,12 @@ module "cluster" {
     snsTopicArn = module.alerts.topic_arn
     region      = var.region
   }
-  load_balancer_controller = {
+  # stage 16 (enable_alb): the AWS Load Balancer Controller; null: not installed
+  load_balancer_controller = var.enable_alb ? {
     clusterName = module.eks.cluster_name
     region      = var.region
     vpcId       = module.network.vpc_id
-  }
+  } : null
   platform_values = {
     external = { postgres = { externalName = module.rds.endpoint } }
     externalSecrets = {
@@ -195,21 +198,21 @@ module "cluster" {
       prefix = local.secrets_prefix
     }
   }
-  # only what Git can't know; never the image tag (Git: values-eks.yaml)
-  facts = {
+  # only what Git can't know; never the image tag (Git: values-eks.yaml). With enable_alb
+  # (stage 16) also `alb`: the canary then routes by ALB weights, open only to admin_cidrs.
+  facts = merge({
     region          = var.region
     ecrRegistry     = module.ecr.registry
     secretStore     = local.secret_store
     secretsPrefix   = local.secrets_prefix
     rdsMasterSecret = module.rds.master_secret_arn # db-setup's ExternalSecret (named by RDS)
-    adminCidrs      = var.admin_cidrs              # the only sources the API's ALB accepts
     buckets = {
       dvc         = module.storage.bucket_names["dvc"]
       mlflow      = module.storage.bucket_names["mlflow"]
       capture     = module.storage.bucket_names["capture"]
       airflowLogs = module.storage.bucket_names["airflow-logs"]
     }
-  }
+  }, { for k, v in { alb = { inboundCidrs = var.admin_cidrs } } : k => v if var.enable_alb })
   depends_on = [module.eks, module.secrets, aws_iam_role_policy.eso_rds_master, aws_iam_role_policy.alerts_publish]
 }
 

@@ -4,7 +4,8 @@
 #
 #   scripts/eks_down.sh [--yes]
 #
-# 1. the API's ALB: stop Argo CD syncing the log-anomaly Application (or it would put the
+# 1. the API's ALB, if there is one (stage 16, enable_alb; otherwise "no Ingress"): stop
+#    Argo CD syncing the log-anomaly Application (or it would put the
 #    Ingress back), delete the Ingress while the AWS Load Balancer Controller still runs
 #    (its finalizer waits until the ALB, its target groups and security groups are
 #    deleted), and check the ALB is gone (its network interfaces would block deleting

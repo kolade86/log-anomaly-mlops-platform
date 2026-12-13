@@ -1,5 +1,6 @@
 """The API's canary (stage 12): an Argo Rollouts Rollout with an analysis between steps,
-ALB weights on EKS and replica counts on kind, and the champion reconciler. Renders the
+by replica count (kind, and EKS by default) or ALB weights (EKS with Terraform's
+enable_alb, stage 16), and the champion reconciler. Renders the
 log-anomaly chart with helm (no cluster)."""
 
 import functools
@@ -31,8 +32,12 @@ def helm(env: str, *extra: str) -> subprocess.CompletedProcess:
 
 
 @functools.cache
-def render(env: str, cidrs: tuple[str, ...] = (CIDR,)) -> dict[tuple[str, str], dict]:
-    extra = ("--set-json", f"canary.alb.inboundCidrs={json.dumps(list(cidrs))}")
+def render(
+    env: str, cidrs: tuple[str, ...] = (CIDR,), alb: bool = False
+) -> dict[tuple[str, str], dict]:
+    extra = ["--set-json", f"canary.alb.inboundCidrs={json.dumps(list(cidrs))}"]
+    if alb:  # what the Applications pass with Terraform's enable_alb
+        extra += ["--set", "canary.trafficRouting=alb"]
     r = helm(env, *extra)
     assert r.returncode == 0, r.stderr
     docs = [d for d in yaml.safe_load_all(r.stdout) if isinstance(d, dict)]
@@ -58,18 +63,25 @@ def test_the_api_is_a_rollout_with_analysis_between_the_steps(env):
     # the probes stay
     c = ro["template"]["spec"]["containers"][0]
     assert c["readinessProbe"]["httpGet"]["path"] == "/health/ready"
+    # a pod being removed keeps serving while the endpoints drop it
+    assert c["lifecycle"]["preStop"] == {"sleep": {"seconds": 5}}
+    assert ro["template"]["spec"]["terminationGracePeriodSeconds"] > 5
 
 
-def test_eks_routes_with_alb_weights_and_kind_with_replicas():
-    eks = render("eks")[("Rollout", "api")]["spec"]["strategy"]["canary"]
+@pytest.mark.parametrize("env", ["kind", "eks"])
+def test_by_default_the_canary_splits_by_replica_count(env):
+    canary = render(env)[("Rollout", "api")]["spec"]["strategy"]["canary"]
+    assert "trafficRouting" not in canary
+    assert ("Ingress", "api") not in render(env)
+
+
+def test_with_the_alb_eks_routes_by_alb_weights():
+    eks = render("eks", alb=True)[("Rollout", "api")]["spec"]["strategy"]["canary"]
     assert eks["trafficRouting"] == {"alb": {"ingress": "api", "servicePort": 8000}}
-    kind = render("kind")[("Rollout", "api")]["spec"]["strategy"]["canary"]
-    assert "trafficRouting" not in kind
-    assert ("Ingress", "api") not in render("kind")
 
 
 def test_the_alb_is_http_and_open_only_to_admin_cidrs():
-    ing = render("eks", (CIDR, "198.51.100.0/24"))[("Ingress", "api")]
+    ing = render("eks", (CIDR, "198.51.100.0/24"), alb=True)[("Ingress", "api")]
     ann = ing["metadata"]["annotations"]
     assert ing["spec"]["ingressClassName"] == "alb"
     assert ann["alb.ingress.kubernetes.io/scheme"] == "internet-facing"
@@ -82,7 +94,8 @@ def test_the_alb_is_http_and_open_only_to_admin_cidrs():
 
 @pytest.mark.parametrize("cidrs", [[], ["0.0.0.0/0"], [CIDR, "::/0"]])
 def test_an_alb_open_to_everyone_does_not_render(cidrs):
-    r = helm("eks", "--set-json", f"canary.alb.inboundCidrs={json.dumps(cidrs)}")
+    r = helm("eks", "--set", "canary.trafficRouting=alb",
+             "--set-json", f"canary.alb.inboundCidrs={json.dumps(cidrs)}")  # fmt: skip
     assert r.returncode != 0 and "inboundCidrs" in r.stderr
 
 

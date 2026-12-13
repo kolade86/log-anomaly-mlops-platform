@@ -82,10 +82,17 @@ spec:
           livenessProbe:
             httpGet: {path: /health/live, port: http}
             periodSeconds: 20
+          # Keep serving for a few seconds after the pod is marked for deletion, until
+          # the Services (kube-proxy) and the ALB stop sending it new connections: an
+          # abort on kind scales the canary down at once (one request was refused).
+          lifecycle:
+            preStop:
+              sleep: {seconds: {{ $v.preStopSeconds }}}
           resources: {{- toYaml $v.resources | nindent 12 }}
           securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
           volumeMounts:
             - {name: tmp, mountPath: /tmp}
+      terminationGracePeriodSeconds: 30  # the preStop sleep, then uvicorn's shutdown
       volumes:
         - name: tmp  # HOME and the model download; nothing else is writable
           emptyDir: {sizeLimit: 512Mi}

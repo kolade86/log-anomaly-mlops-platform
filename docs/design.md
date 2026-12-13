@@ -82,8 +82,9 @@ New DVC data version (or schedule)
        (refuses unless vN passed the gates); you commit, push and open the PR
   → You merge the PR (the reviewable human gate)
   → Argo CD syncs → the api Rollout starts a canary
-       EKS: ALB weights (AWS Load Balancer Controller);  kind: replica counts
-       25% → analysis → 50% → analysis → 100%   (about 10–11 minutes)
+       split by replica count (kind, and EKS by default);
+       optional on EKS (stage 16): ALB weights (AWS Load Balancer Controller)
+       25% → analysis → 50% → analysis → 100%   (about 8.5 minutes on kind)
        analysis, canary pods vs limits and vs stable (Prometheus):
          5xx rate < 1%, p95 /detect latency < 250 ms (≤ 50 groups: the SLO),
          anomaly rate within ⅓–3× the stable's, unknown-line rate not above the stable's

@@ -96,7 +96,7 @@ def test_terraform_never_passes_an_image_tag():
     variables = (DEV / "variables.tf").read_text()
     assert 'variable "image_tag"' not in variables
     main = (DEV / "main.tf").read_text()
-    facts = main[main.index("  facts = {") : main.index("depends_on", main.index("  facts = {"))]
+    facts = main[main.index("  facts = ") : main.index("depends_on", main.index("  facts = "))]
     assert "tag" not in facts.lower()
 
 

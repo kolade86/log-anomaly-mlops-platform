@@ -23,7 +23,7 @@ rollback, and monitoring against SLOs.
 | 9 | Terraform AWS layer (one root, applied locally) + Argo CD bootstrap; images pushed through GitHub OIDC; Pod Identity, Secrets Manager + ESO | in progress ([runbook](docs/runbook-eks.md), [sandbox trade-offs](docs/sandbox-tradeoffs.md)) |
 | 10 | Security hardening (ESO and Pod Identity moved into stage 9) | planned |
 | 11 | App CD: image deployed by digest | planned |
-| 12 | Model CD: promotion PR, Argo Rollouts canary, rollback | planned |
+| 12 | Model CD: promotion PR, Argo Rollouts canary, rollback | done on kind ([results](docs/results/2026-12-13-stage12-kind/README.md)); on EKS the canary splits by replica count; the ALB path is optional (stage 16), built and tested offline, not yet run on EKS |
 | 13 | Live traffic: HDFS replay + Kubernetes log shipping | planned |
 | 14 | Continuous training demo | planned |
 | 15 | Reliability: SLOs, load test, HPA, failure tests, backup restore | planned |

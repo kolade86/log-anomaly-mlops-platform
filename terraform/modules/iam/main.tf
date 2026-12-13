@@ -1,5 +1,6 @@
 # The roles of the AWS layer (the GitHub roles live in modules/github-oidc):
-#   cluster, node, eso, lb-controller       always
+#   cluster, node, eso                      always
+#   lb-controller                           lb_controller = true (stage 16: the ALB)
 #   platform                                app_role_mode = "shared"
 #   mlflow, pipeline, api, monitor          app_role_mode = "per_app"
 # Pods get AWS access only through EKS Pod Identity (no IAM users, no access keys; the
@@ -104,20 +105,22 @@ resource "aws_iam_role_policy" "eso" {
   # in the environment, once RDS exists
 }
 
-# --- AWS Load Balancer Controller: the API's ALB (the canary's traffic weights) --------
+# --- AWS Load Balancer Controller (lb_controller): the API's ALB (stage 16) -----------
 # Its published policy, verbatim (policies/: the controller's docs/install/iam_policy.json
 # at the version pinned in deploy/addons.yaml). It is broad by design (it creates and
 # tags load balancers, target groups and security groups); its tag conditions limit
 # deletes to what it created.
 
 resource "aws_iam_role" "lb_controller" {
+  count              = var.lb_controller ? 1 : 0
   name               = "${var.name}-lb-controller"
   assume_role_policy = local.pod_identity_trust
 }
 
 resource "aws_iam_role_policy" "lb_controller" {
+  count  = var.lb_controller ? 1 : 0
   name   = "aws-load-balancer-controller"
-  role   = aws_iam_role.lb_controller.id
+  role   = aws_iam_role.lb_controller[0].id
   policy = file("${path.module}/policies/aws-load-balancer-controller.json")
 }
 
