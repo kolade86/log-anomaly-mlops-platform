@@ -5,8 +5,10 @@
 
 - **All gates pass:** the run's logged model (`runs:/<id>/model`) becomes a new version of
   `log-anomaly-detector`, with the lineage and gate results as version tags, a
-  short description, and the alias `challenger`. A person then promotes it to
-  `champion` (scripts/promote.py).
+  short description, and the alias `challenger`. `champion` moves later: on kind and
+  EKS, the reconciler (log_anomaly.registry.reconcile) sets it once a canary of that
+  version is fully promoted; on the local Compose stack, a person runs
+  scripts/promote.py.
 - **Any gate fails:** no version is created; the reasons are printed and the
   exit code is 1 (an Airflow task fails on it).
 - **Idempotent:** if a version already exists for the run, nothing happens
@@ -57,8 +59,10 @@ EXPERIMENT = "log-anomaly"
 MODEL_DESCRIPTION = (
     "Isolation Forest on Drain3 template counts per HDFS block. The model ships its own "
     "parser and feature code. Versions are registered only after passing the gates "
-    "(log_anomaly.registry.gates); `challenger` = newest passing version, `champion` = "
-    "promoted by a person (scripts/promote.py)."
+    "(log_anomaly.registry.gates); `challenger` = newest passing version. `champion` = the "
+    "version serving all traffic: on kind and EKS, set by the reconciler after a fully "
+    "promoted canary (its version tag previous_champion names the one before); on the local "
+    "Compose stack, set by a person with scripts/promote.py."
 )
 REPORT_PATH = "gates/gate_report.json"
 VERSION_METRICS = ("heldout_f1", "heldout_precision", "heldout_recall", "heldout_fpr")
@@ -264,8 +268,11 @@ def register(
         )
         return 1
 
-    if not client.search_registered_models(f"name = '{MODEL_NAME}'"):
+    found = client.search_registered_models(f"name = '{MODEL_NAME}'")
+    if not found:
         client.create_registered_model(MODEL_NAME, description=MODEL_DESCRIPTION)
+    elif found[0].description != MODEL_DESCRIPTION:  # a model registered by older code
+        client.update_registered_model(MODEL_NAME, description=MODEL_DESCRIPTION)
     mv = mlflow.register_model(
         f"models:/{logged_model_id(client, run)}", MODEL_NAME, tags=_version_tags(run, results)
     )

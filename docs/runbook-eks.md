@@ -168,6 +168,35 @@ pins the version that failed, and the Rollout stays Degraded until Git changes.
 the canary pods stay not ready, retrying; Argo Rollouts aborts at the progress deadline
 (10 minutes). The API never serves a version that didn't pass the gates.
 
+### Release a new model on EKS: the checklist
+
+What session 4 did, in order (stage 13 follows it to release v2). Each step is
+described above; MLflow, Airflow and the API through `scripts/eks_ports.sh`.
+
+1. **Merge the code change** (if there is one). Anything under `src/` is an image input:
+   the images workflow builds, signs and commits a new tag, and that **image rolls out
+   as its own canary first, still on the current model**. Keep the in-cluster replay
+   running for it (below), and let it reach Healthy before going on.
+2. **Train:** trigger `log_anomaly_training` with `{"git_ref": "main"}`. The train stage
+   reruns by itself when one of its dependencies changed (the training and model code,
+   features, parser, `params.yaml`'s `train`: see `dvc.yaml`); otherwise add
+   `"force_train": true`. Expected: a new version `N`, alias `challenger`, every gate
+   passing (`gate_result=pass`). A tie with the champion's held-out F1 passes.
+3. **Propose:** `scripts/propose_model.sh N` → commit and push its one-line change →
+   PR → merge.
+4. **Traffic, before the first analysis** (3 minutes after the canary starts): the
+   in-cluster replay pod (the commands in step 4 above, `--rate 2`; on Git Bash,
+   `MSYS_NO_PATHCONV=1`). It must reach every pod: never through a port-forward.
+5. **Watch:** `kubectl -n log-anomaly get rollout api` and `get analysisruns` (each
+   step: 25% → analysis → 50% → analysis → 100%; about 8.5 minutes on kind).
+   - **Inconclusive** (Paused, too little traffic): check the replay is running, then
+     resume with the two `patch` commands under "By hand".
+   - **Failed** (Degraded): the canary is aborted and the stable pods serve everything;
+     `git revert` the PR.
+6. **Done:** Healthy, `curl -s 127.0.0.1:8000/info` shows vN. Within 2 minutes (the
+   reconcile CronJob's period) `champion` = N, with the version tag `previous_champion`
+   naming the one before. Then stop the replay pod.
+
 ### Stage 16 (optional): the canary's weights on an ALB
 
 **Built and tested offline, not yet run on EKS.** `enable_alb = true` (and `admin_cidrs

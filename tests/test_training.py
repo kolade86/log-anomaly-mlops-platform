@@ -11,18 +11,55 @@ from mlflow.tracking import MlflowClient
 from conftest import TRAIN_PARAMS, cli_args
 from log_anomaly.parsing.templates import Parser
 from log_anomaly.training import train
-from log_anomaly.training.evaluate import evaluate, threshold_for_alert_rate
+from log_anomaly.training.evaluate import choose_threshold, evaluate, threshold_for_alert_rate
 
 
 def test_threshold_from_quantile():
     scores = np.arange(100, dtype=float)  # 0..99
-    t = threshold_for_alert_rate(scores, 0.05)
-    assert t == pytest.approx(94.05)
-    assert int(np.sum(scores > t)) == 5
+    c = choose_threshold(scores, 0.05)
+    assert c["quantile"] == pytest.approx(94.05) and c["next_score"] == 95.0
+    assert c["threshold"] == pytest.approx(94.525)  # the midpoint
+    assert int(np.sum(scores > c["threshold"])) == 5
+    assert threshold_for_alert_rate(scores, 0.05) == c["threshold"]
     with pytest.raises(ValueError):
         threshold_for_alert_rate(scores, 0)
     with pytest.raises(ValueError):
         threshold_for_alert_rate(np.array([]), 0.1)
+
+
+def _tied_scores(n=5000, distinct=40, seed=0):
+    """Scores like Isolation Forest's: identical blocks get identical scores."""
+    rng = np.random.default_rng(seed)
+    return rng.choice(rng.uniform(0.3, 0.8, distinct), size=n)
+
+
+@pytest.mark.parametrize("rate", [0.03, 0.1, 0.25])
+def test_no_score_can_sit_on_the_threshold(rate):
+    scores = _tied_scores()
+    c = choose_threshold(scores, rate)
+    t, q, nxt = c["threshold"], c["quantile"], c["next_score"]
+    assert q < t < nxt and not np.any(scores == t)
+    assert not np.any((scores > q) & (scores < nxt))  # nothing between: no score near t
+    np.testing.assert_array_equal(scores > t, scores > q)  # the same blocks flagged
+    assert c["tied_at_quantile"] == int(np.sum(scores == q)) > 0  # the old tie, counted
+
+
+@pytest.mark.parametrize("rate", [0.01, 0.03, 0.1])
+def test_the_alert_rate_stays_on_target(rate):
+    scores = np.random.default_rng(1).uniform(0, 1, 10_000)  # no ties
+    assert abs(np.mean(scores > threshold_for_alert_rate(scores, rate)) - rate) <= 1e-4
+    tied = _tied_scores(n=20_000, distinct=2_000)  # ties: as the quantile rule would
+    c = choose_threshold(tied, rate)
+    assert np.mean(tied > c["threshold"]) == np.mean(tied > c["quantile"])
+    assert abs(np.mean(tied > c["threshold"]) - rate) <= 0.002
+
+
+def test_the_threshold_stays_at_the_quantile_when_there_is_nowhere_to_go():
+    q = 0.5
+    adjacent = np.array([0.1, q, np.nextafter(q, 1.0)])  # nothing between the two
+    assert choose_threshold(adjacent, 0.5)["threshold"] == q
+    top_tied = choose_threshold(np.array([0.2, 0.7, 0.7, 0.7]), 0.25)  # a very weak model
+    assert top_tied["threshold"] == 0.7 and top_tied["next_score"] is None  # flags nothing
 
 
 def test_metrics_on_a_known_example():
@@ -59,6 +96,16 @@ def test_training_is_deterministic(project):
     assert json.dumps(a.metrics) == json.dumps(b.metrics)
     np.testing.assert_array_equal(a.val_scores, b.val_scores)
     assert a.metrics["rows"] == {"fit": 270, "validation": 30, "heldout": 120}
+
+
+def test_the_trained_threshold_is_off_every_validation_score(project):
+    data = train.load_data(project / "data/features", project / "data/splits/blocks.csv", 0.1)
+    r = train.train_and_evaluate(data, TRAIN_PARAMS)
+    c = r.metrics["threshold_choice"]
+    assert r.threshold == r.metrics["threshold"] == c["threshold"]
+    assert c["quantile"] < r.threshold < c["next_score"]
+    assert r.threshold not in set(r.val_scores.tolist())
+    assert set(c) == {"threshold", "quantile", "next_score", "tied_at_quantile"}
 
 
 def test_training_without_mlflow(project, monkeypatch, capsys):
@@ -101,8 +148,12 @@ def test_logged_run_has_lineage_tags(project, tmp_path, monkeypatch):
         "feature_columns",
         "feature_columns_sha256",
         "threshold",
+        "threshold_quantile",
+        "threshold_next_score",
     ):
         assert run.data.tags.get(tag), tag
+    assert float(run.data.tags["threshold_quantile"]) < float(run.data.tags["threshold"])
+    assert "val_tied_at_quantile" in run.data.metrics
     assert run.data.tags["dvc_md5_features_train"] == "a" * 32
     assert run.data.tags["parser_version"] == parser.version
     assert "heldout_f1" in run.data.metrics and "val_f1" in run.data.metrics

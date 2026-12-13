@@ -15,8 +15,11 @@ Evaluation design:
 - **Fit** on the first 90% of train blocks by first-seen time, without labels
   (Isolation Forest is unsupervised).
 - **Validation:** the last 10% of train blocks by first-seen time. Its scores
-  set the threshold (the quantile that flags `alert_rate` of blocks). No labels
-  are involved; validation labels are only reported.
+  set the threshold: the quantile that flags `alert_rate` of blocks, moved up to
+  the midpoint before the next distinct score, so no block sits exactly on it
+  (training/evaluate.py). No labels are involved; validation labels are only
+  reported. The quantile, the next score and the number of validation blocks
+  tied at the quantile are logged with the threshold.
 - **Held-out** (`data/features/heldout.parquet`) is the fixed benchmark: every
   model version is scored on the same blocks, so in stage 4 a challenger and
   the champion are always compared on identical data. It never influences
@@ -54,7 +57,7 @@ from log_anomaly.packaging import pyfunc_kwargs
 from log_anomaly.packaging import save_model as save_pyfunc_model
 from log_anomaly.parsing.templates import Parser
 from log_anomaly.serving_model import anomaly_scores
-from log_anomaly.training.evaluate import evaluate, threshold_for_alert_rate
+from log_anomaly.training.evaluate import choose_threshold, evaluate
 
 EXPERIMENT = "log-anomaly"
 MODEL_PARAMS = ("n_estimators", "max_samples", "max_features", "random_state")
@@ -111,12 +114,19 @@ def train_and_evaluate(data: Dataset, params: dict) -> TrainResult:
     fit_seconds = time.perf_counter() - start
 
     val_scores = anomaly_scores(estimator, data.validation)
-    threshold = threshold_for_alert_rate(val_scores, params["alert_rate"])
+    choice = choose_threshold(val_scores, params["alert_rate"])
+    threshold = choice["threshold"]
+    print(
+        f"threshold {threshold!r}: from the quantile {choice['quantile']!r} "
+        f"({choice['tied_at_quantile']} validation blocks tied at it) to the midpoint before "
+        f"the next distinct validation score {choice['next_score']!r}"
+    )
     heldout_scores = anomaly_scores(estimator, data.heldout)
     columns = list(to_x(data.fit).columns)
     metrics = {
         "params": {k: params[k] for k in ("validation_fraction", *MODEL_PARAMS, "alert_rate")},
         "threshold": threshold,
+        "threshold_choice": choice,
         "feature_columns_sha256": hashlib.sha256(",".join(columns).encode()).hexdigest(),
         "n_features": len(columns),
         "rows": {
@@ -226,6 +236,7 @@ def _mlflow_metrics(metrics: dict, fit_seconds: float) -> dict:
                 out[f"{prefix}_{name}"] = value
     for name, n in metrics["rows"].items():
         out[f"rows_{name}"] = n
+    out["val_tied_at_quantile"] = metrics["threshold_choice"]["tied_at_quantile"]
     return out
 
 
@@ -266,6 +277,8 @@ def log_run(
         mlflow.set_tags(
             {
                 "threshold": repr(result.threshold),
+                "threshold_quantile": repr(metrics["threshold_choice"]["quantile"]),
+                "threshold_next_score": repr(metrics["threshold_choice"]["next_score"]),
                 "feature_columns": ",".join(columns),
                 "feature_columns_sha256": metrics["feature_columns_sha256"],
             }

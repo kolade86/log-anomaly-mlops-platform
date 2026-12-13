@@ -2,6 +2,7 @@
 
 import importlib.util
 
+import numpy as np
 import pytest
 
 from conftest import ROOT
@@ -139,6 +140,26 @@ def test_parity_lists_the_stage9_boundary_ties_separately():
     assert p["matching_scores"] == 2 and p["max_abs_diff"] == pytest.approx(1.11e-16, rel=0.01)
     assert "2 of 2 match within 1e-09" in replay.parity_lines(p)[0]
     assert "1 boundary ties (score = threshold" in replay.parity_lines(p)[0]
+
+
+# stage 13: v1's threshold moved off the tie, to the midpoint up to the next distinct
+# validation score (0.6944242982791371, from v1's validation scores)
+NEXT_V1 = 0.6944242982791371
+
+
+def test_the_stage9_ties_are_no_boundary_ties_with_the_threshold_off_the_tie():
+    from log_anomaly.training.evaluate import choose_threshold
+
+    new = choose_threshold(np.array([0.6, THRESHOLD, NEXT_V1]), 0.5)["threshold"]
+    assert THRESHOLD < new < NEXT_V1
+    # the 3 stage 9 tie blocks: EKS scored the old threshold, the laptop one ulp above
+    eks, laptop = THRESHOLD, 0.6893409208003471
+    api = [_api(f"tie{i}", eks, eks > new) for i in range(3)] + [_api("ok", 0.51, False)]
+    local = {f"tie{i}": {"score": laptop, "is_anomaly": laptop > new} for i in range(3)}
+    local["ok"] = {"score": 0.51, "is_anomaly": False}
+    p = replay.parity(api, local, new)
+    assert p["ok"] and p["boundary_ties"] == [] and p["verdict_mismatches"] == []
+    assert "0 boundary ties" in replay.parity_lines(p)[0]
 
 
 def test_parity_fails_on_a_verdict_far_from_the_threshold():
