@@ -1,7 +1,7 @@
 # EKS. From Terraform (the Application's values): imageRegistry (ECR), region,
 # captureBucket and dvcBucket. The image tag is here, in Git (scripts/set_image_tag.sh).
 # S3 through EKS Pod Identity: no endpoint, no keys, so this namespace needs no Secret.
-imageTag: "36471ba21e20"  # eks-image-tag
+imageTag: "fd4b27cda868"  # eks-image-tag
 s3EndpointUrl: ""
 objectstoreSecretName: ""
 nodeSelector:
