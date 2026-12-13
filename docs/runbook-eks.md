@@ -66,14 +66,89 @@ Times in **bold** were measured in session 1 (12 Dec 2026); the others are estim
 | 6 | **images**: Run workflow on main | workflow | For each of the 5 images: hadolint, build, its checks, Trivy, a Syft SBOM; then push to ECR as `github-build`, sign with Cosign (keyless) and attach the SBOM; then **commit the tag** to `values-eks.yaml` and the Airflow values on main (`[skip ci]`, as github-actions[bot]). Pull main afterwards | **3 min 38 s** (layers cached; a cold build takes longer) |
 | 7 | **Second apply** (`install_argocd = true` in `terraform.tfvars`): `terraform -chdir=terraform/environments/dev apply` | you, locally | In order: Argo CD, ESO, `platform-base`, kube-prometheus-stack (Alertmanager's SNS receiver gets the topic and region from Terraform) and Argo Rollouts, then the three Applications (with what Git can't know: registry, buckets, region, secret names) | 10–15 min |
 | 8 | Sync | Argo CD | The 3 Applications, `log-anomaly`, `mlflow` and `airflow`, side by side (no waves). ESO syncs each namespace's secrets, and `db-setup` (a sync hook in `mlflow`) creates the `mlflow` and `airflow` databases and users on RDS; MLflow's and Airflow's migrations retry until it has | **ESO and `db-setup`: under 2 min after the apply**; all Synced/Healthy: 5–10 min (image pulls from ECR) |
-| 9 | `scripts/eks_ports.sh` | you, locally | Adds the kubeconfig context `log-anomaly-eks` if it's missing, stops its own earlier forwards, then port-forwards Argo CD (8081), MLflow (5000), Airflow (8080), Grafana (3000), Prometheus (9090), the API (8000) and the monitor (8090) to 127.0.0.1 (a namespace not there yet is skipped and named). Passwords: `scripts/eks_ports.sh --passwords` | ~1 min |
-| 10 | `scripts/eks_up.sh data` | you, locally | `dvc push` of `data/raw` only (1.6 GB) to the account's DVC bucket | 3–10 min (upload) |
-| 11 | Trigger `log_anomaly_training` with `{"git_ref": "main", "force_all": true}` | you, in Airflow | All four stages run on the training node (`force_all`: nothing is cached in a new account); v1 registered as `challenger` | 20–40 min (parsing 11 M lines on a t3.medium) |
-| 12 | Promote: `MLFLOW_TRACKING_URI=http://127.0.0.1:5000 python scripts/promote.py --version 1` | you, locally | `champion` → v1 | ~1 min |
-| 13 | Pin the version: a PR setting `api.modelVersion: "1"` in `deploy/charts/log-anomaly/values-eks.yaml`; merge it | you, on GitHub | Argo CD starts the API on v1. Until then the API has no pods, and ApiDown fires (expected: you get its email) | ~5 min |
+| 9 | **Remove the previous account's kubeconfig entries** (once per new account) | you, locally | The context `log-anomaly-eks` keeps its name across accounts, but its cluster entry names the old account's cluster ("no such host"). `scripts/eks_ports.sh` now refreshes it on every run, but the old cluster and user entries stay behind; remove them (`kubectl config get-users` needs kubectl 1.26+):<br>`kubectl config delete-context log-anomaly-eks`<br>`kubectl config get-clusters \| grep ':cluster/log-anomaly$' \| xargs -r -n1 kubectl config delete-cluster`<br>`kubectl config get-users \| grep ':cluster/log-anomaly$' \| xargs -r -n1 kubectl config delete-user` | ~1 min |
+| 10 | `scripts/eks_ports.sh` | you, locally | Refreshes the kubeconfig context `log-anomaly-eks` on every run (`aws eks update-kubeconfig`) and prints the account its cluster is in: check it's this session's account. Then port-forwards Argo CD (8081), MLflow (5000), Airflow (8080), Grafana (3000), Prometheus (9090), the API (8000) and the monitor (8090, its port 8080) to 127.0.0.1 (a namespace not there yet is skipped and named). A forward breaks when its pod is replaced (a rollout, a drain, Argo CD's self-heal): then `scripts/eks_ports.sh --restart`, which stops only this script's own forwards and starts them again. Passwords: `scripts/eks_ports.sh --passwords` | ~1 min |
+| 11 | `scripts/eks_up.sh data` | you, locally | `dvc push` of `data/raw` only (1.6 GB) to the account's DVC bucket | 3–10 min (upload) |
+| 12 | Trigger `log_anomaly_training` with `{"git_ref": "main"}` | you, in Airflow | All four stages run on the training node: a stage is skipped only when it's up to date *and* its outputs are in the account's DVC bucket, which is empty in a new account. v1 registered as `challenger`. **Before the run-or-skip remote check (stage 9), a new account needed `{"force_all": true}`**: without it every stage was skipped in ~3 s and nothing was registered; `force_all` still works | **8 min 26 s** (stage 9: split 1 min 35 s, parse 1 min 52 s, features 3 min 16 s, train 28 s, register 11 s) |
+| 13 | Promote: `MLFLOW_TRACKING_URI=http://127.0.0.1:5000 python scripts/promote.py --version 1` | you, locally | `champion` → v1 | ~1 min |
+| 14 | Pin the version: a PR setting `api.modelVersion: 1` in `deploy/charts/log-anomaly/values-eks.yaml`; merge it | you, on GitHub | Argo CD starts 2 API pods on v1. Until then the API has no pods, and ApiDown fires (expected: you get its email) | ~5 min |
 
 Total to a serving API: about **1.5 hours**, most of it EKS creation and the first
 training run.
+
+## The API
+
+Through `scripts/eks_ports.sh`, at `http://127.0.0.1:8000`. There is no `/docs` (the
+OpenAPI UI is turned off).
+
+| Route | What |
+|---|---|
+| `GET /health/live` | the process is up (the liveness probe) |
+| `GET /health/ready` | 200 only once the assigned model version is loaded (the readiness probe); 503 with the reason otherwise |
+| `GET /info` | the app's version and commit, the assigned and loaded model (version, run, parser, threshold, load time) |
+| `GET /metrics` | Prometheus metrics (requests, latency, scores, unknown lines, by model version and source) |
+| `POST /detect` | score groups of log lines: `{"source": "hdfs_replay", "groups": [{"id": "blk_...", "lines": ["..."]}]}`; each result carries the model version |
+
+## After start-up: replay, parity and failure tests
+
+What stage 9 ran ([results](results/2026-12-12-stage9-eks/README.md)); each takes a few
+minutes.
+
+1. **Replay and parity.** Download the served version, replay 2,000 held-out blocks, and
+   compare 200 of them with a local scoring of the same model:
+
+   ```bash
+   MLFLOW_TRACKING_URI=http://127.0.0.1:5000 mlflow artifacts download \
+     --artifact-uri "models:/log-anomaly-detector/1" --dst-path .replay/model-v1-eks
+   python scripts/replay.py --port 8000 --blocks 2000 \
+     --compare-model .replay/model-v1-eks --compare-blocks 200
+   ```
+
+   Expect 0 failed, 0 unknown lines, and `parity ... ok`: every score within 1e-9 of the
+   local one. A verdict that differs on a block whose score equals the threshold is a
+   **boundary tie** (listed, not a failure): this laptop and an EKS node can round the
+   last bit differently, and a block is flagged only when its score is strictly above the
+   threshold (stage 9: 3 of 200). A score off by more than 1e-9, or a verdict that differs
+   away from the threshold, is a real mismatch: exit code 1.
+2. **Self-heal.** `kubectl -n log-anomaly delete deployment api`: Argo CD recreates it at
+   once; both pods ready in ~16 s (the API is down meanwhile: the Deployment itself was
+   deleted). Then `scripts/eks_ports.sh --restart`.
+3. **Drift revert.** `kubectl -n log-anomaly scale deploy/api --replicas=3`: Argo CD puts
+   it back to Git's 2.
+4. **Node drain, with an in-cluster probe** (`/health/ready` every second, from a pod, so
+   the port-forward isn't in the path):
+
+   ```bash
+   kubectl -n log-anomaly run probe --image=curlimages/curl --restart=Never --command -- \
+     sh -c 'while true; do printf "%s " "$(date +%T)"; curl -s -o /dev/null -w "%{http_code}\n" --max-time 2 http://api:8000/health/ready; sleep 1; done'
+   kubectl -n log-anomaly get pods -o wide            # pick a node with one API pod
+   kubectl drain <node> --ignore-daemonsets --delete-emptydir-data
+   kubectl -n log-anomaly logs probe | grep -vc " 200$"   # expect 0
+   kubectl uncordon <node>; kubectl -n log-anomaly delete pod probe
+   ```
+
+   The other API pod keeps serving while the evicted one is rescheduled (stage 9: 0
+   non-200).
+5. **Alerts by email.** A corrupted replay (a SIMULATION), then a clean one:
+
+   ```bash
+   python scripts/replay.py --port 8000 --blocks 12000 --skip 20000 --rate 1 --corrupt-rate 0.3
+   python scripts/replay.py --port 8000 --blocks 25000 --skip 32000 --rate 1
+   ```
+
+   `UnknownLineRateHigh` and `FeatureDriftDetected` fire and are mailed
+   (`[WARNING] UnknownLineRateHigh FIRING`), then each is mailed again as RESOLVED.
+   **They clear at different speeds, by design:**
+   - **unknown lines** are a Prometheus rate over **5 minutes**: once the clean replay
+     starts, the corrupted lines leave the rate within 5 minutes, plus the rule's 2-minute
+     `for`;
+   - **drift** is computed by the monitor over its **15-minute window** of captured
+     requests: the corrupted records must all leave the window first, so it resolves
+     about 15 minutes after the corruption stopped.
+
+   Only `warning` and `critical` alerts are mailed. `info` alerts (for example the
+   chart's `CPUThrottlingHigh`) go to the monitor's webhook only; `Watchdog` and
+   `InfoInhibitor` go nowhere.
 
 ### Which namespace sees which secret
 
@@ -130,8 +205,13 @@ that.
 | 8 | an ExternalSecret `SecretSyncedError` | `kubectl -n <ns> describe externalsecret <name>`; ESO's logs (`kubectl -n external-secrets logs deploy/external-secrets`). AccessDenied: the ESO role or its Pod Identity association. |
 | 8 | `db-setup` Job fails (namespace `mlflow`) | Its logs: RDS unreachable (the security group) or `rds-master` not synced yet (it retries). |
 | 8 | alerts reach the monitor but no mail | The subscription isn't confirmed (step 4), or Alertmanager can't publish: `kubectl -n monitoring logs alertmanager-kube-prometheus-stack-alertmanager-0 -c alertmanager \| grep -i sns` (AccessDenied: the Pod Identity association of `kube-prometheus-stack-alertmanager`, or the `alerts-publish` policy). |
-| 10 | S3 AccessDenied | Your local credentials expired: sign in again. |
-| 11 | a task fails | Its log in Airflow (stored in the `airflow-logs` bucket); `kubectl -n airflow get pods` while it runs. |
+| 10 | `no such host` (or the account printed isn't this session's) | The context points at the previous account's cluster: you're signed in to the wrong account, or step 9 was skipped and the refresh failed. Check `aws sts get-caller-identity`, do step 9, run `scripts/eks_ports.sh` again. |
+| 10, after | a UI or the API stops answering (`connection refused`, `lost connection to pod`) | Its pod was replaced: `scripts/eks_ports.sh --restart`. |
+| 7 | Cosign fails (`sign` or `attest`: a Fulcio or Rekor error) | Each is tried 3 times (15 s, then 45 s apart). If all fail, re-run the failed jobs: an image already pushed but not signed and attested is signed then (the check verifies both, not just the tag). |
+| 11 | S3 AccessDenied | Your local credentials expired: sign in again. |
+| 12 | every stage skipped in ~3 s, nothing registered | The DVC remote check didn't run (a branch from before it), or the outputs really are in the bucket: trigger with `{"git_ref": "main", "force_all": true}`. |
+| 12 | rejected: `reproducibility` | The run's only uncommitted changes must be pipeline output (`dvc.lock`, DVC outputs); anything else (a code change) is rejected by design: commit, then retrain. |
+| 12 | a task fails | Its log in Airflow (stored in the `airflow-logs` bucket); `kubectl -n airflow get pods` while it runs. |
 
 ## Tear-down
 
@@ -164,11 +244,11 @@ Five workflows. You apply the infrastructure locally; the application's tests ar
 
 | Workflow | Triggers | What it runs | Permissions | AWS |
 |---|---|---|---|---|
-| `tests` | pushes to any branch but main; pull requests | Each job only when its own files changed (`scripts/ci/changed.py`). **app:** pre-commit, `pytest tests`. **deploy:** helm lint, the resource budget (kind and eks, node-exporter and kube-state-metrics included), promtool (config, rules, rule tests), amtool (compose's config and kube-prometheus-stack's for kind and eks), `pytest infra_tests/deploy` (values, dashboards, alerts). **repo:** `pytest infra_tests/repo` (script modes, the workflows' rules), shellcheck, actionlint | `contents: read` | none |
+| `tests` | pushes to any branch but main; pull requests | Each job only when its own files changed (`scripts/ci/changed.py`). **app:** pre-commit, `pytest tests`. **deploy:** helm lint, the resource budget (kind and eks, node-exporter and kube-state-metrics included), promtool (config, rules, rule tests), amtool (compose's config and kube-prometheus-stack's for kind and eks; on eks, which receivers each kind of alert reaches), `pytest infra_tests/deploy` (values, dashboards, alerts). **repo:** `pytest infra_tests/repo` (script modes, the workflows' rules), shellcheck, actionlint | `contents: read` | none |
 | `terraform-checks` | pull requests changing `terraform/` (or its tests, or the workflow) | `terraform fmt`, `validate`, `terraform test` (mocked providers), tflint, `pytest infra_tests/terraform` | `contents: read` | none |
 | `terraform-plan` | pull requests changing `terraform/` (or `scripts/ci/tf_env.sh`, or the workflow); manual | `terraform plan` with the inputs of your last apply (read from the state), never an apply, no state lock; skipped while `AWS_ACCOUNT_ID` is empty, or before the first apply | `contents: read`, `id-token: write` | `github-terraform`, environment `terraform-plan` |
 | `terraform-apply` | manual only: `action` (apply or destroy) and a typed confirmation (`apply dev`) | `terraform apply` or `destroy` with the inputs of your last local apply (destroy deletes the Applications first). How a team would run it; here you apply locally | `contents: read`, `id-token: write` (apply job); none (confirm job) | `github-terraform`, environment `terraform-apply` (you approve) |
-| `images` | pull requests changing an image input; pushes to main changing one; manual | For each image: hadolint, build, its checks, Trivy, Syft SBOM (artifact). Pull request: that only. On main, while `AWS_ACCOUNT_ID` is set: push to ECR, Cosign keyless signature and SBOM attestation (stored in ECR), then the tag commit to main | `contents: read`; `id-token: write` (publish); `contents: write` (tag-commit only) | publish only: `github-build`, environment `build` |
+| `images` | pull requests changing an image input; pushes to main changing one; manual | For each image: hadolint, build, its checks, Trivy, Syft SBOM (artifact). Pull request: that only. On main, while `AWS_ACCOUNT_ID` is set: push to ECR, Cosign keyless signature and SBOM attestation (stored in ECR; 3 tries each; an image pushed earlier but not verified as signed and attested is signed on a re-run), then the tag commit to main | `contents: read`; `id-token: write` (publish); `contents: write` (tag-commit only) | publish only: `github-build`, environment `build` |
 
 An image input is any file outside `docs/`, `deploy/`, `monitoring/`, `scripts/`,
 `.github/`, `terraform/` and `infra_tests/` (plus the image scripts and the workflow

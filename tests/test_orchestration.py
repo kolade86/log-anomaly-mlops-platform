@@ -361,6 +361,136 @@ MISSING_DATA = {
 }
 
 
+# `dvc status <stage> --cloud --json` in a fresh clone (formats seen with DVC 3.67):
+# in the remote -> "deleted"; a file the remote lacks -> "missing"; a directory
+# whose .dir listing the remote lacks -> not listed at all
+IN_REMOTE = {r"artifacts\model\MLmodel": "deleted", "artifacts/model/python_env.yaml": "deleted"}
+
+
+def test_outputs_in_the_remote_are_not_missing():
+    assert pipeline.missing_from_remote("train", IN_REMOTE, lock_with()) == []
+    split = {"data/splits/train.log": "deleted"}
+    assert pipeline.missing_from_remote("split", split, lock_with()) == []
+
+
+@pytest.mark.parametrize(
+    "cloud",
+    [
+        {},  # a new account: the directory's .dir isn't in the remote
+        {"artifacts/model/MLmodel": "missing"},
+        {"artifacts/model/MLmodel": "deleted", "artifacts/model/x.pkl": "missing"},
+        {"artifacts/model/MLmodel": "new"},  # in a local cache only
+        {"artifacts/model_old/MLmodel": "deleted"},  # another path with the same prefix
+    ],
+)
+def test_outputs_not_confirmed_in_the_remote_are_missing(cloud):
+    assert pipeline.missing_from_remote("train", cloud, lock_with()) == [
+        "artifacts/model is not in the DVC remote"
+    ]
+
+
+def test_a_missing_file_output_is_named():
+    reasons = pipeline.missing_from_remote(
+        "split", {"data/splits/train.log": "missing"}, lock_with()
+    )
+    assert reasons == ["data/splits/train.log is not in the DVC remote"]
+
+
+class _Clone:
+    """A clone whose `dvc status` says up to date and `--cloud` says `cloud`."""
+
+    def __init__(self, root, cloud):
+        self.root, self.cloud, self.calls = root, cloud, []
+
+    def dvc(self, *args, **kwargs):
+        self.calls.append(args)
+        if "--cloud" in args:
+            if isinstance(self.cloud, Exception):
+                raise self.cloud
+            return "WARNING: Some of the cache files do not exist\n" + json.dumps(self.cloud)
+        return json.dumps(MISSING_DATA)
+
+    def lock(self):
+        return yaml.safe_dump(lock_with())
+
+
+def test_a_new_account_runs_every_stage_without_force_all(tmp_path):
+    """Stage 9, run 1: dvc.lock said up to date, the bucket was empty, all skipped."""
+    for stage in ("split", "features", "train"):
+        clone = _Clone(tmp_path, {})
+        assert pipeline.decide(clone, stage) == [
+            f"{out} is not in the DVC remote" for out in pipeline._hashes(
+                lock_with()["stages"][stage]["outs"]
+            )
+        ]  # fmt: skip
+        assert any("--cloud" in c for c in clone.calls)
+
+
+def test_up_to_date_and_in_the_remote_is_skipped(tmp_path):
+    assert pipeline.decide(_Clone(tmp_path, IN_REMOTE), "train") == []
+
+
+def test_the_remote_is_not_asked_when_the_stage_must_run_anyway(tmp_path):
+    clone = _Clone(tmp_path, {})
+    clone.lock = lambda: yaml.safe_dump(lock_with(train_features_md5="b" * 32))
+    assert pipeline.decide(clone, "train")
+    assert not any("--cloud" in c for c in clone.calls)
+
+
+def test_a_failed_remote_check_is_retried_not_permanent(tmp_path):
+    clone = _Clone(tmp_path, PipelineError("dvc status failed (exit 255): S3 timeout"))
+    with pytest.raises(PipelineError) as err:
+        pipeline.decide(clone, "train")
+    assert not isinstance(err.value, pipeline.PermanentError)
+
+
+def test_a_garbled_remote_answer_is_permanent(tmp_path):
+    clone = _Clone(tmp_path, {})
+    clone.dvc = lambda *a, **k: "not json" if "--cloud" in a else json.dumps(MISSING_DATA)
+    with pytest.raises(pipeline.PermanentError, match="dvc status --cloud"):
+        pipeline.decide(clone, "train")
+
+
+def test_real_dvc_reports_the_remote_as_missing_from_remote_expects(tmp_path):
+    """Real DVC (this venv's): a file and a directory output, a local remote, a fresh
+    clone. Guards the format missing_from_remote relies on against DVC upgrades."""
+    dvc = str(Path(sys.executable).parent / "dvc")
+    run = partial(subprocess.run, check=True, capture_output=True, text=True)
+    proj, remote, clone = tmp_path / "proj", tmp_path / "remote", tmp_path / "clone"
+    proj.mkdir()
+    remote.mkdir()
+    for cmd in (["git", "init", "-q"], ["git", "config", "user.email", "t@example.invalid"],
+                ["git", "config", "user.name", "t"], [dvc, "init", "-q"],
+                [dvc, "remote", "add", "-d", "r", str(remote)]):  # fmt: skip
+        run(cmd, cwd=proj)
+    write_a = "open('a.txt','w').write('A')"
+    write_b = "import os; os.makedirs('b', exist_ok=True); open('b/x','w').write('B')"
+    (proj / "dvc.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "stages": {
+                    "a": {"cmd": f'python -c "{write_a}"', "outs": ["a.txt"]},
+                    "b": {"cmd": f'python -c "{write_b}"', "outs": ["b"]},
+                }
+            }
+        )
+    )
+    run([dvc, "repro", "-q"], cwd=proj)
+    run(["git", "add", "-A"], cwd=proj)
+    run(["git", "commit", "-qm", "stages"], cwd=proj)
+    run(["git", "clone", "-q", str(proj), str(clone)])
+    lock = yaml.safe_load((clone / "dvc.lock").read_text())
+
+    def missing(stage):
+        out = run([dvc, "status", stage, "--cloud", "--json"], cwd=clone).stdout
+        return pipeline.missing_from_remote(stage, json.loads(out.strip().splitlines()[-1]), lock)
+
+    assert missing("a") == ["a.txt is not in the DVC remote"]  # nothing pushed yet
+    assert missing("b") == ["b is not in the DVC remote"]
+    run([dvc, "push", "-q"], cwd=proj)
+    assert missing("a") == [] and missing("b") == []
+
+
 def test_missing_data_alone_is_not_a_change():
     assert pipeline.changes_to_run("train", MISSING_DATA, lock_with(), RAW_DVC) == []
     assert pipeline.changes_to_run("train", {}, lock_with(), RAW_DVC) == []
@@ -431,6 +561,8 @@ def test_decide_reads_the_dvc_files_in_a_real_layout(tmp_path):
         root = tmp_path
 
         def dvc(self, *args, **kwargs):
+            if "--cloud" in args:  # every output is in the remote
+                return json.dumps(IN_REMOTE)
             return "some DVC chatter\n" + json.dumps(MISSING_DATA)
 
         def lock(self):

@@ -50,3 +50,8 @@ date -u +%T; kubectl -n log-anomaly get pods -o wide
 kubectl -n log-anomaly logs probe | grep -vc " 200$"         # 0
 kubectl uncordon <node>
 kubectl -n log-anomaly delete pod probe
+
+# alerts by email (SNS): confirm the subscription from the email first
+# a corrupted replay (12,000 blocks, 30% of lines: a SIMULATION), then a clean one
+# (25,000 blocks), each with scripts/replay.py --port 8000 (--corrupt-rate 0.3 for the first)
+curl -s 127.0.0.1:9090/api/v1/alerts                          # pending, firing, resolved

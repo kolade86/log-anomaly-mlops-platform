@@ -2,6 +2,8 @@
 
 import importlib.util
 
+import pytest
+
 from conftest import ROOT
 
 spec = importlib.util.spec_from_file_location("replay", ROOT / "scripts" / "replay.py")
@@ -103,3 +105,52 @@ def test_synthetic_needs_k8s_live():
 
     with pytest.raises(SystemExit):
         replay.main(["--synthetic", "10"])
+
+
+# parity: a tolerance, and boundary ties listed apart from real mismatches
+
+THRESHOLD = 0.689340920800347  # v1 on EKS (stage 9)
+
+
+def _api(block, score, is_anomaly):
+    return {"block_id": block, "score": score, "is_anomaly": is_anomaly}
+
+
+def test_parity_counts_scores_within_the_tolerance_as_matching():
+    api = [_api("a", 0.5, False), _api("b", 0.7, True)]
+    local = {
+        "a": {"score": 0.5 + 1e-12, "is_anomaly": False},
+        "b": {"score": 0.7, "is_anomaly": True},
+    }
+    p = replay.parity(api, local, THRESHOLD)
+    assert p["ok"] and p["matching_scores"] == 2 and p["identical_scores"] == 1
+
+
+def test_parity_lists_the_stage9_boundary_ties_separately():
+    # EKS scored exactly the threshold (not flagged); the laptop one ulp above (flagged)
+    api = [_api("tie", THRESHOLD, False), _api("ok", 0.51, False)]
+    local = {
+        "tie": {"score": 0.6893409208003471, "is_anomaly": True},
+        "ok": {"score": 0.51, "is_anomaly": False},
+    }
+    p = replay.parity(api, local, THRESHOLD)
+    assert p["ok"]
+    assert p["boundary_ties"] == ["tie"] and p["verdict_mismatches"] == []
+    assert p["matching_scores"] == 2 and p["max_abs_diff"] == pytest.approx(1.11e-16, rel=0.01)
+    assert "2 of 2 match within 1e-09" in replay.parity_lines(p)[0]
+    assert "1 boundary ties (score = threshold" in replay.parity_lines(p)[0]
+
+
+def test_parity_fails_on_a_verdict_far_from_the_threshold():
+    api = [_api("x", 0.9, False)]  # far above the threshold, yet not flagged
+    local = {"x": {"score": 0.9, "is_anomaly": True}}
+    p = replay.parity(api, local, THRESHOLD)
+    assert not p["ok"] and p["verdict_mismatches"] == ["x"] and p["boundary_ties"] == []
+
+
+def test_parity_fails_on_a_score_outside_the_tolerance():
+    api = [_api("x", 0.5, False)]
+    local = {"x": {"score": 0.5 + 1e-6, "is_anomaly": False}}
+    p = replay.parity(api, local, THRESHOLD)
+    assert not p["ok"] and p["score_mismatches"] == ["x"]
+    assert "SCORE MISMATCH: x" in "\n".join(replay.parity_lines(p))

@@ -132,9 +132,12 @@ def test_eks_sends_every_alert_to_sns_and_to_the_monitor_webhook():
     assert am["tplConfig"] is True  # Helm fills in Terraform's topic and region
     routes = am["config"]["route"]["routes"]
     assert routes[0]["receiver"] == "null"
+    # info (e.g. CPUThrottlingHigh): the monitor only, and before SNS, so never email
+    assert routes[1] == {"receiver": "monitor-webhook", "matchers": ['severity = "info"']}
     # every other alert: SNS (continue), then the webhook, with no matchers in between
-    assert routes[1] == {"receiver": "sns", "continue": True}
-    assert routes[2] == {"receiver": "monitor-webhook"}
+    assert routes[2] == {"receiver": "sns", "continue": True}
+    assert routes[3] == {"receiver": "monitor-webhook"}
+    assert len(routes) == 4
     receivers = {r["name"]: r for r in am["config"]["receivers"]}
     assert set(receivers) == {"null", "monitor-webhook", "sns"}
     (sns,) = receivers["sns"]["sns_configs"]

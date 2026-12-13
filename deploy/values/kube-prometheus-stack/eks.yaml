@@ -28,7 +28,10 @@ alertmanager:
       routes:
         - receiver: "null"
           matchers: ['alertname =~ "Watchdog|InfoInhibitor"']
-        - receiver: sns  # every other alert: email...
+        # info (e.g. the chart's CPUThrottlingHigh): the monitor only, never email
+        - receiver: monitor-webhook
+          matchers: ['severity = "info"']
+        - receiver: sns  # every other alert (warning, critical): email, firing and resolved...
           continue: true
         - receiver: monitor-webhook  # ...and the monitor, as on kind
     receivers:

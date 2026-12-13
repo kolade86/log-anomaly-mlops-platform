@@ -173,16 +173,24 @@ jobs:
             bash -c "pip install -q --target /tmp/pt pytest==9.2.0 && \
                      PYTHONPATH=/tmp/pt python -m pytest -q -p no:cacheprovider /opt/airflow/tests-dags"
 
-      # Comparable numbers. `docker image ls` isn't one: with Docker's containerd image
-      # store it counts the compressed layers on top of the unpacked ones. These are the
-      # unpacked layers (what a node stores) and their gzip size (about what it pulls).
+      # Sizes that mean the same thing whichever image store Docker uses. With the
+      # containerd image store (CI's runners), `docker image inspect .Size` is the
+      # COMPRESSED content size and `docker save` exports the compressed layers, so the
+      # old step printed ~163 MB twice for the API; `docker image ls` adds unpacked and
+      # compressed together (the 707 MB). So: the filesystem a container sees, measured
+      # inside the image (du; files later layers overwrote aren't counted), and the
+      # compressed size of the saved layers (about what a node pulls).
       - name: Size
         run: |
-          unpacked=$(docker image inspect "$IMAGE" --format '{{.Size}}')
+          fs=$(docker run --rm --user 0 --entrypoint du "$IMAGE" -sxb / | cut -f1)
           pulled=$(docker save "$IMAGE" | gzip -1 | wc -c)
-          store=$(docker info --format '{{.Driver}}')
-          printf '%s: unpacked %d MB, compressed ~%d MB (Docker storage: %s)\n' "$IMAGE" \
-            $((unpacked / 1000000)) $((pulled / 1000000)) "$store" | tee -a "$GITHUB_STEP_SUMMARY"
+          if docker info --format '{{json .DriverStatus}}' | grep -q 'io.containerd.snapshotter'; then
+            store="containerd image store"
+          else
+            store="classic ($(docker info --format '{{.Driver}}'))"
+          fi
+          printf '%s: filesystem %d MB, compressed ~%d MB (Docker image store: %s)\n' "$IMAGE" \
+            $((fs / 1000000)) $((pulled / 1000000)) "$store" | tee -a "$GITHUB_STEP_SUMMARY"
 
       # Trivy runs from its image, pinned by digest (not a third-party action).
       - name: Trivy, report HIGH and CRITICAL
@@ -276,19 +284,42 @@ jobs:
           role-session-name: images-${{ matrix.name }}-${{ github.run_id }}
           aws-region: ${{ vars.AWS_REGION }}
 
-      - name: Already in ECR? (tags are immutable)
+      - name: Log in to ECR
+        run: aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY"
+
+      - name: Set up Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
+        with:
+          cosign-release: v3.1.6
+
+      # Tags are immutable, so a pushed tag is never pushed again. But a push can
+      # succeed and signing fail (stage 9: a Rekor error): a re-run must still sign
+      # and attest, so "done" means pushed AND verified (signature and SBOM
+      # attestation from this workflow on main).
+      - name: Already in ECR, signed and attested?
         id: present
+        env:
+          IDENTITY: ^https://github\.com/${{ github.repository }}/\.github/workflows/images\.yml@refs/heads/main$
+          ISSUER: https://token.actions.githubusercontent.com
         run: |
-          if aws ecr describe-images --repository-name "$REPOSITORY" --image-ids "imageTag=$TAG" >/dev/null 2>&1; then
+          if digest=$(aws ecr describe-images --repository-name "$REPOSITORY" --image-ids "imageTag=$TAG" \
+              --query 'imageDetails[0].imageDigest' --output text 2>/dev/null); then
             echo "present=true" >> "$GITHUB_OUTPUT"
-            echo "$REPOSITORY:$TAG already in ECR (pushed, signed and attested then): skipped" >> "$GITHUB_STEP_SUMMARY"
+            echo "digest=$digest" >> "$GITHUB_OUTPUT"
+            ref="$REGISTRY/$REPOSITORY@$digest"
+            verify=(--certificate-identity-regexp "$IDENTITY" --certificate-oidc-issuer "$ISSUER")
+            if cosign verify "${verify[@]}" "$ref" >/dev/null 2>&1 &&
+               cosign verify-attestation --type spdxjson "${verify[@]}" "$ref" >/dev/null 2>&1; then
+              echo "signed=true" >> "$GITHUB_OUTPUT"
+              echo "$REPOSITORY:$TAG already in ECR, signed and attested: skipped" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "signed=false" >> "$GITHUB_OUTPUT"
+              echo "$REPOSITORY:$TAG already in ECR but not signed and attested: signing it" >> "$GITHUB_STEP_SUMMARY"
+            fi
           else
             echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
           fi
-
-      - name: Log in to ECR
-        if: steps.present.outputs.present == 'false'
-        run: aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY"
 
       - name: Set up Docker Buildx
         if: steps.present.outputs.present == 'false'
@@ -310,33 +341,41 @@ jobs:
           provenance: false
           cache-from: type=gha,scope=${{ matrix.name }}
 
-      - name: Set up Cosign
-        if: steps.present.outputs.present == 'false'
-        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
-        with:
-          cosign-release: v3.1.6
-
       - name: The SBOM from the build job
-        if: steps.present.outputs.present == 'false'
+        if: steps.present.outputs.signed == 'false'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: sbom-${{ matrix.name }}
           path: sbom
 
       # keyless: a short-lived certificate for this workflow's GitHub OIDC identity
-      # (Fulcio), logged in Rekor; the signature and the attestation go to ECR, by digest
+      # (Fulcio), logged in Rekor; the signature and the attestation go to ECR, by digest.
+      # Sigstore (Fulcio, Rekor) errors are usually transient: each command gets 3 tries,
+      # 15 s then 45 s apart. A repeated signature is harmless (the same image, signed twice).
       - name: Sign (Cosign, keyless) and attach the SBOM
-        if: steps.present.outputs.present == 'false'
+        if: steps.present.outputs.signed == 'false'
         env:
-          DIGEST: ${{ steps.push.outputs.digest }}
+          DIGEST: ${{ steps.push.outputs.digest || steps.present.outputs.digest }}
         run: |
+          retry() {
+            local try=1 wait=15
+            until "$@"; do
+              if [ "$try" -ge 3 ]; then
+                echo "::error::$1 $2 failed after 3 tries"
+                return 1
+              fi
+              echo "::warning::$1 $2 failed (try $try of 3); retrying in ${wait} s"
+              sleep "$wait"
+              try=$((try + 1)); wait=$((wait * 3))
+            done
+          }
           ref="$REGISTRY/$REPOSITORY@$DIGEST"
-          cosign sign --yes "$ref"
-          cosign attest --yes --type spdxjson --predicate "sbom/$NAME.spdx.json" "$ref"
+          retry cosign sign --yes "$ref"
+          retry cosign attest --yes --type spdxjson --predicate "sbom/$NAME.spdx.json" "$ref"
           echo "$REPOSITORY:$TAG ($DIGEST): pushed, signed, SBOM attested" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Log out
-        if: always() && steps.present.outputs.present == 'false'
+        if: always()
         run: docker logout "$REGISTRY" || true
 
   # Argo CD deploys what Git names: write the pushed tag into the EKS values files and

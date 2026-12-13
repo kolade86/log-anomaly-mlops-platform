@@ -7,7 +7,8 @@ output here is trimmed, and the account ID is replaced with `<account-id>`.
 The training pipeline ran on EKS from Git: Airflow's KubernetesExecutor ran one task pod
 per stage. It registered model v1 in a new account's registry, a person promoted it, Git
 pinned it, and Argo CD deployed the API serving it. Then the API was tested for
-self-heal, drift revert and a node drain.
+self-heal, drift revert and a node drain, and the alerts were tested end to end, to an
+email through SNS.
 
 ## Checks
 
@@ -24,6 +25,7 @@ self-heal, drift revert and a node drain.
 | 9 | Self-heal: `kubectl delete deployment api` (03:06:14 UTC) | Argo CD recreates it | recreated **at once** (same template hash `c7d6fd677`); both pods ready **16 s** later. The API was down for those ~16 s, as expected when the Deployment itself is deleted |
 | 10 | Drift: `kubectl scale deploy/api --replicas=3` (03:07:13 UTC) | reverted to Git's 2 | **2/2** at the next check; Argo CD reverted it (the revert time wasn't measured) |
 | 11 | Node drain with an in-cluster probe (`/health/ready` every second) | API stays up | `kubectl drain` on the node holding one API pod, 03:09:33 UTC; the pod was rescheduled to another node and Running by 03:09:55. **0 non-200 responses** in the whole probe log (03:09:28 to 03:10:05 shown, all 200). Grafana, metrics-server and the Airflow DAG processor were rescheduled in about 2 min |
+| 12 | Alerts by email: a corrupted replay (a SIMULATION), then a clean one | `UnknownLineRateHigh` and `FeatureDriftDetected` fire, are mailed through SNS, then resolve | SNS subscription confirmed; 9 rules loaded. Corrupted: 12,000 blocks at 30%, 0 failed, **30.07% unknown lines**; **`[WARNING] UnknownLineRateHigh FIRING` mailed at 03:28 UTC**; drift share **0.26** against 0.2. Clean: 25,000 blocks, 0 failed. **Both alerts resolved**, drift only once the corrupted records had left the monitor's 15-minute window. Details below |
 
 ## The DAG runs
 
@@ -96,6 +98,30 @@ with `.replay/model-v1-eks` on the laptop, the 3 blocks that differ are:
 So this is a floating-point difference between CPUs, not a counting bug or a real
 scoring difference. The API on EKS is correct.
 
+## Monitoring: alerts by email
+
+Alertmanager publishes to the SNS topic `log-anomaly-alerts` (sigv4, as its pod's role
+through Pod Identity), and the topic mails the confirmed subscription. The subject leads
+with the severity.
+
+| Replay | Blocks | Failed | Unknown lines | tp | fp | fn | tn | Precision | Recall | F1 | FPR |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| corrupted (30% of lines, a SIMULATION) | 12,000 | 0 | 30.07% | 137 | 0 | 343 | 11,520 | 1.0000* | 0.2854* | 0.4441* | 0%* |
+| clean | 25,000 | 0 | - | 278 | 1 | 413 | 24,308 | 0.9964 | 0.4023 | 0.5732 | 0.0041% |
+
+\* computed from the counts (the replay printed the counts).
+
+- **Firing:** `UnknownLineRateHigh` was mailed as `[WARNING] UnknownLineRateHigh FIRING`
+  at 03:28 UTC. `FeatureDriftDetected` fired on a drift share of 0.26 (threshold 0.2).
+- **Resolved:** both were mailed again as resolved. They clear at different speeds, by
+  design: the unknown-line rate is a Prometheus rate over 5 minutes, so it clears within
+  about 5 minutes of the clean replay (plus the rule's 2-minute `for`); drift is computed
+  by the monitor over its 15-minute window of captured requests, so it clears only once
+  the corrupted records have left that window.
+- **Quality under corruption:** precision stayed at 1.0 but recall fell (0.29 against
+  0.40 clean): corrupted lines become `unknown`, which hides some of the templates that
+  make a block anomalous. That's the reason the unknown-line rate is alerted on.
+
 ## What changed from the plan, and why
 
 1. **The reproducibility gate rejected the first real EKS training run** (check 2): a
@@ -104,7 +130,10 @@ scoring difference. The API on EKS is correct.
    `dvc.lock` and `dvc status`, which don't show that S3 is empty. Worked around with
    `force_all=true`.
 3. **The images workflow needed a re-run**: attempt 1 failed in the Cosign/Rekor step
-   (signing); attempt 2 passed unchanged.
+   (signing); attempt 2 passed. But the publish job skipped any image whose tag was
+   already in ECR, signing included, so the image whose signing failed was most likely
+   left **pushed but unsigned** in this account. Fixed in the follow-up PR: signing is
+   retried, and "already done" means verified as signed and attested.
 4. **Parity is 197 of 200, not 200 of 200**, because the model was trained on EKS
    and compared on the laptop (see above).
 5. **Replay latency is about 4x stage 8's** (p50 186 ms vs 43 ms): it goes through a
@@ -114,22 +143,25 @@ scoring difference. The API on EKS is correct.
 ## Next
 
 - **Run-or-skip: refuse to skip when S3 lacks a stage's outputs**, so the first run on a
-  new account needs no `force_all`.
+  new account needs no `force_all`. *Done in the follow-up PR (`dvc status --cloud`).*
 - **Parity check with a tolerance** in `replay.py`: count scores within, say, 1e-9 as
   matching, and report boundary ties (score = threshold) separately from real verdict
-  mismatches.
+  mismatches. *Done in the follow-up PR; on this run's data it reports "200 of 200 match
+  within 1e-09; 3 boundary ties".*
 - **Consider moving the threshold off a tied value** (for example, the midpoint up to
   the next distinct validation score): 46 of 2,000 held-out blocks (2.3%) sit exactly on
   it, so their verdict depends on the last bit of the score. This changes the model, so
   it's a separate decision.
 - **The API image size printed by CI** (unpacked 163 MB, compressed ~162 MB) needs
   checking. Unpacked and compressed shouldn't be nearly equal, and the local build is
-  about 493 MB unpacked.
+  about 493 MB unpacked. *Follow-up PR: with Docker's containerd image store, `docker
+  image inspect .Size` is the compressed size; CI now measures the filesystem inside
+  the image instead. Locally: api 454 MB on disk, ~182 MB compressed.*
 - **Measure in-cluster latency** (a replay from a pod) instead of through a port-forward.
 
 ## Files
 
 | File | What |
 |---|---|
-| `README.md` | the checks, the DAG runs, v1's lineage, the parity investigation |
+| `README.md` | the checks, the DAG runs, v1's lineage, the parity investigation, the alerts by email |
 | `commands.txt` | the commands, in order |
