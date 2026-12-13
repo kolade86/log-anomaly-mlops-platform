@@ -463,6 +463,25 @@ def run_stage(
     return result
 
 
+def json_object(output: str) -> dict:
+    """The JSON object in a `dvc ... --json` output: the last line that is one.
+
+    The output is stdout and stderr together, and DVC's warnings (e.g. "Some of the
+    cache files do not exist neither locally nor on remote", on a new account) can come
+    before or after the JSON line. ValueError if no line is a JSON object.
+    """
+    for line in reversed(output.strip().splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                found = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(found, dict):
+                return found
+    raise ValueError(f"no JSON object in the output: {output.strip()[-200:]!r}")
+
+
 def decide(ws: Workspace, stage: str) -> list[str]:
     """Why the stage must run (empty: up to date), from `dvc status` and dvc.lock,
     then, if that finds nothing, from `dvc status --cloud`: the outputs must be in
@@ -473,7 +492,7 @@ def decide(ws: Workspace, stage: str) -> list[str]:
     PipelineError, which Airflow retries.
     """
     try:
-        status = json.loads(ws.dvc("status", stage, "--json").strip().splitlines()[-1])
+        status = json_object(ws.dvc("status", stage, "--json"))
         dvc_files = {
             str(p.relative_to(ws.root).as_posix()): yaml.safe_load(p.read_text(encoding="utf-8"))
             for p in ws.root.rglob("*.dvc")
@@ -487,10 +506,8 @@ def decide(ws: Workspace, stage: str) -> list[str]:
         return reasons
     output = ws.dvc("status", stage, "--cloud", "--json")  # PipelineError: retried
     try:
-        cloud = json.loads(output.strip().splitlines()[-1])
-        if not isinstance(cloud, dict):
-            raise ValueError(f"expected a JSON object, got {cloud!r}")
-    except (ValueError, IndexError) as exc:
+        cloud = json_object(output)
+    except ValueError as exc:
         raise PermanentError(f"stage {stage}: can't read `dvc status --cloud`: {exc}") from exc
     return missing_from_remote(stage, cloud, lock)
 
