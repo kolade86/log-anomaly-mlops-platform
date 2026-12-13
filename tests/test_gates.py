@@ -1,13 +1,19 @@
 """The gates as pure functions: pass, fail and the edges."""
 
-import pytest
+import json
 
+import pytest
+import yaml
+
+from conftest import ROOT
 from log_anomaly.registry.gates import (
+    DVC_OUTPUTS,
     REQUIRED_TAGS,
     ChampionScore,
     GateSettings,
     champion_gate,
     lineage_gate,
+    pipeline_generated,
     quality_gate,
     report,
     reproducibility_gate,
@@ -165,7 +171,7 @@ def test_report_lists_every_gate():
     assert report("run1", dirty, SETTINGS)["result"] == "fail"
 
 
-# reproducibility: dvc.lock alone is the pipeline hand-off (stage 5)
+# reproducibility: pipeline-generated changes pass (dvc.lock, DVC outputs)
 
 
 def test_a_changed_dvc_lock_alone_passes():
@@ -175,10 +181,60 @@ def test_a_changed_dvc_lock_alone_passes():
     assert r.details["git_changes"] == ["dvc.lock"]
 
 
+def test_dvc_lock_and_dvc_outputs_together_pass():
+    changes = '["dvc.lock", "artifacts/model/MLmodel", "data/features/train.parquet"]'
+    r = reproducibility_gate({**TAGS, "git_dirty": "true", "git_changes": changes})
+    assert r.passed
+
+
+def test_the_eks_failure_is_fixed_end_to_end():
+    """Airflow run manual__2026-12-13T01:02:18: dvc.lock was read as "vc.lock"."""
+    from log_anomaly.training.train import changed_paths
+
+    changes = changed_paths(" M dvc.lock\n")
+    assert changes == ["dvc.lock"]
+    tags = {**TAGS, "git_dirty": "true", "git_changes": json.dumps(changes)}
+    assert reproducibility_gate(tags).passed
+
+
+@pytest.mark.parametrize(
+    ("path", "generated"),
+    [
+        ("dvc.lock", True),
+        ("artifacts/model", True),
+        ("artifacts/model/", True),
+        ("artifacts/model/MLmodel", True),
+        ("data/splits/blocks.csv", True),
+        ("vc.lock", False),
+        ("src/dvc.lock", False),
+        ("dvc.yaml", False),
+        ("params.yaml", False),
+        ("data/raw.dvc", False),  # a data change you make: commit it
+        ("artifacts/model_notes.py", False),
+        ("src/log_anomaly/training/train.py", False),
+    ],
+)
+def test_pipeline_generated(path, generated):
+    assert pipeline_generated(path) is generated
+
+
+def test_dvc_outputs_match_dvc_yaml():
+    stages = yaml.safe_load((ROOT / "dvc.yaml").read_text(encoding="utf-8"))["stages"]
+    declared = {
+        path
+        for stage in stages.values()
+        for key in ("outs", "metrics", "plots")
+        for out in stage.get(key, [])
+        for path in ([out] if isinstance(out, str) else list(out))
+    }
+    assert set(DVC_OUTPUTS) == declared
+
+
 @pytest.mark.parametrize(
     "changes",
     [
         '["dvc.lock", "src/log_anomaly/training/evaluate.py"]',  # a code change too
+        '["dvc.lock", "scripts/promote.py"]',
         '["src/log_anomaly/training/evaluate.py"]',
         '["params.yaml"]',
         '["dvc.lock", "f1.py", "... and 20 more"]',  # truncated

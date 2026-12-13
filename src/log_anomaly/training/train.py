@@ -151,20 +151,26 @@ def score_plot(result: TrainResult, data: Dataset, path: Path) -> None:
     plt.close(fig)
 
 
-def _git(*args: str) -> str | None:
+def _git(*args: str, strip: bool = True) -> str | None:
+    """Git's stdout, or None if git fails. Pass strip=False for `status
+    --porcelain`: its lines start with a two-letter status that may be a space."""
     try:
-        return subprocess.run(
-            ["git", *args], capture_output=True, text=True, check=True
-        ).stdout.strip()
+        out = subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
     except (OSError, subprocess.CalledProcessError):
         return None
+    return out.strip() if strip else out
 
 
 MAX_CHANGES = 20  # listed in the `git_changes` tag; more means "truncated"
 
 
 def changed_paths(porcelain: str) -> list[str]:
-    """Paths from `git status --porcelain` (v1), relative to the repo root."""
+    """Paths from `git status --porcelain` (v1), relative to the repo root.
+
+    Each line is "XY path": two status letters (either may be a space), a space,
+    then the path. Slice the raw line; stripping it first would turn
+    " M dvc.lock" into "vc.lock".
+    """
     paths = []
     for line in porcelain.splitlines():
         if len(line) > 3:
@@ -197,13 +203,13 @@ def lineage(lock_path: Path, parser: Parser) -> dict:
     def out_md5(stage: str, path: str) -> str:
         return next(o["md5"] for o in lock[stage]["outs"] if o["path"] == path)
 
-    status = _git("status", "--porcelain")
+    status = _git("status", "--porcelain", strip=False)
     changes = None if status is None else changed_paths(status)
     return {
         "git_sha": _git("rev-parse", "HEAD") or "unknown",
         "git_dirty": "unknown" if changes is None else str(bool(changes)).lower(),
-        # which paths: the reproducibility gate accepts a run whose only change is
-        # dvc.lock (the Airflow pipeline's hand-off between stages)
+        # which paths: the reproducibility gate accepts a run whose only changes are
+        # pipeline-generated (log_anomaly.registry.gates.pipeline_generated)
         "git_changes": "unknown" if changes is None else json.dumps(changes[:MAX_CHANGES]),
         "dvc_md5_features_train": out_md5("features", "data/features/train.parquet"),
         "dvc_md5_features_heldout": out_md5("features", "data/features/heldout.parquet"),
@@ -231,8 +237,13 @@ def log_run(
     tags: dict,
     run_name: str | None = None,
     log_model: bool = True,
+    lock_path: Path | None = None,
 ) -> str:
-    """Log one run to the current MLflow tracking URI; returns the run ID."""
+    """Log one run to the current MLflow tracking URI; returns the run ID.
+
+    `lock_path` is the dvc.lock the run trained from, logged as lineage/dvc.lock
+    so the data lineage stays on the run even though dvc.lock may be uncommitted.
+    """
     import mlflow
 
     metrics = result.metrics
@@ -265,6 +276,8 @@ def log_run(
             mlflow.log_artifact(str(tmp / f))
         for f in ("templates.json", "parser.json"):
             mlflow.log_artifact(str(parser_dir / f), artifact_path="parser")
+        if lock_path is not None:
+            mlflow.log_artifact(str(lock_path), artifact_path="lineage")
         if log_model:
             kwargs = pyfunc_kwargs(
                 tmp / "model_files", parser_dir, result.estimator, result.threshold, columns
@@ -341,7 +354,13 @@ def main(argv: list[str] | None = None) -> None:
         if overrides:
             tags["train_overrides"] = json.dumps(overrides, sort_keys=True)
         run_id = log_run(
-            result, data, args.parser, all_params["parser"], tags, run_name=args.run_name
+            result,
+            data,
+            args.parser,
+            all_params["parser"],
+            tags,
+            run_name=args.run_name,
+            lock_path=args.lock,
         )
         print(f"MLflow run {run_id} in experiment {EXPERIMENT}", file=sys.stderr)
     else:

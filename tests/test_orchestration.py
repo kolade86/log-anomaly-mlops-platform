@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,7 @@ from log_anomaly.orchestration.pipeline import (
     stage_status,
     summary_line,
 )
+from log_anomaly.training import train as train_module
 from log_anomaly.training.train import changed_paths
 
 SHA = "0123456789abcdef0123456789abcdef01234567"
@@ -293,6 +295,28 @@ def test_a_clone_failure_is_reported_once_for_airflow_to_retry(tmp_path, monkeyp
 
 
 # git status -> changed paths (for the reproducibility gate)
+
+
+def test_changed_paths_keeps_the_first_letter_of_a_leading_space_line():
+    # git status --porcelain's first line is " M dvc.lock": stripping the whole
+    # output first gave "M dvc.lock" and the slice gave "vc.lock" (problem 43)
+    assert changed_paths(" M dvc.lock\n") == ["dvc.lock"]
+    assert changed_paths(" M dvc.lock\n M src/a.py\n") == ["dvc.lock", "src/a.py"]
+
+
+def test_lineage_reads_the_full_file_name_from_a_real_repo(tmp_path, monkeypatch):
+    """End to end through _git: a modified, committed dvc.lock in a real repo."""
+    run = partial(subprocess.run, cwd=tmp_path, check=True, capture_output=True)
+    run(["git", "init", "-q"])
+    run(["git", "config", "user.email", "t@example.invalid"])
+    run(["git", "config", "user.name", "t"])
+    (tmp_path / "dvc.lock").write_text("a\n")
+    run(["git", "add", "dvc.lock"])
+    run(["git", "commit", "-qm", "lock"])
+    (tmp_path / "dvc.lock").write_text("b\n")
+    monkeypatch.chdir(tmp_path)
+    status = train_module._git("status", "--porcelain", strip=False)
+    assert changed_paths(status) == ["dvc.lock"]
 
 
 def test_changed_paths_from_porcelain():

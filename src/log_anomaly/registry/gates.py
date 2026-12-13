@@ -11,8 +11,9 @@ A trained run becomes a registered version only if all four pass:
    `log_anomaly.registry.register`).
 3. **reproducibility:** the run was trained from a committed tree
    (`git_dirty` is "false" and `git_sha` is known). The one exception is a
-   changed `dvc.lock` alone (`git_changes` == ["dvc.lock"]): the Airflow
-   pipeline hands dvc.lock from task to task, and its data hashes are tags.
+   run whose only changes are pipeline-generated (`pipeline_generated`):
+   dvc.lock, which the stages rewrite in every Airflow task, and DVC's stage
+   outputs. The data hashes are tags and dvc.lock is a run artifact.
 4. **lineage:** every tag needed to trace the model back to its code, data and
    parser is present.
 
@@ -39,8 +40,37 @@ REQUIRED_TAGS = (
     "threshold",
 )
 MISSING = (None, "", "unknown")
-# Uncommitted changes the reproducibility gate accepts (see reproducibility_gate)
-IGNORED_CHANGES = ("dvc.lock",)
+# Uncommitted changes the reproducibility gate accepts: pipeline output, not code.
+# PIPELINE_FILES are rewritten by `dvc repro`; DVC_OUTPUTS are the stage outs and
+# metrics in dvc.yaml (gitignored by DVC, listed in case one ever shows up).
+# tests/test_gates.py checks DVC_OUTPUTS against dvc.yaml.
+PIPELINE_FILES = ("dvc.lock",)
+DVC_OUTPUTS = (
+    "data/splits/train.log",
+    "data/splits/heldout.log",
+    "data/splits/ct.log",
+    "data/splits/blocks.csv",
+    "data/splits/summary.json",
+    "artifacts/parser",
+    "artifacts/parse_metrics.json",
+    "data/features/train.parquet",
+    "data/features/heldout.parquet",
+    "data/features/ct.parquet",
+    "data/features/features_summary.json",
+    "data/features/features_timing.json",
+    "artifacts/model",
+    "artifacts/train_metrics.json",
+    "artifacts/train_timing.json",
+)
+
+
+def pipeline_generated(path: str) -> bool:
+    """True for a path the DVC pipeline writes (so not a code change): dvc.lock,
+    or a DVC stage output or anything inside one. Everything else is code."""
+    path = path.strip().rstrip("/")
+    return path in PIPELINE_FILES or any(
+        path == out or path.startswith(out + "/") for out in DVC_OUTPUTS
+    )
 
 
 @dataclass(frozen=True)
@@ -153,12 +183,13 @@ def champion_gate(score: ChampionScore | None, settings: GateSettings) -> GateRe
 
 
 def reproducibility_gate(tags: Mapping[str, str]) -> GateResult:
-    """Refuses runs trained from uncommitted changes, except a changed dvc.lock alone.
+    """Refuses runs trained from uncommitted changes, except pipeline-generated ones.
 
-    In the Airflow pipeline each task writes the previous task's dvc.lock into
-    its fresh clone (the hand-off between stages), so dvc.lock differs from the
-    commit. Its data hashes are already tags on the run, so that change loses no
-    lineage. Any other change, code included, still fails.
+    In the Airflow pipeline each task reruns its stages in a fresh clone, and DVC
+    rewrites dvc.lock: expected output, so dvc.lock differs from the commit. Its
+    data hashes are tags on the run and the file itself is a run artifact, so
+    that change loses no lineage. Any other change, code included, still fails
+    (`pipeline_generated` is the rule).
     """
     sha, dirty = tags.get("git_sha"), tags.get("git_dirty")
     changes = _changes(tags.get("git_changes"))
@@ -169,15 +200,15 @@ def reproducibility_gate(tags: Mapping[str, str]) -> GateResult:
         )
     if dirty == "false":
         return GateResult("reproducibility", True, f"trained from clean commit {sha[:7]}", details)
-    if dirty == "true" and changes and all(c in IGNORED_CHANGES for c in changes):
+    if dirty == "true" and changes and all(pipeline_generated(c) for c in changes):
         return GateResult(
             "reproducibility",
             True,
             f"trained from commit {sha[:7]}; the only change is {', '.join(changes)} "
-            "(the pipeline hand-off; its data hashes are in the tags)",
+            "(pipeline output; its data hashes are in the tags)",
             details,
         )
-    listed = f": {', '.join(c for c in changes if c not in IGNORED_CHANGES)}" if changes else ""
+    listed = f": {', '.join(c for c in changes if not pipeline_generated(c))}" if changes else ""
     return GateResult(
         "reproducibility",
         False,

@@ -1,5 +1,6 @@
 import json
 import math
+from pathlib import Path
 
 import mlflow
 import numpy as np
@@ -82,9 +83,14 @@ def test_logged_run_has_lineage_tags(project, tmp_path, monkeypatch):
     parser = Parser.load(project / "artifacts/parser")
     tags = train.lineage(project / "dvc.lock", parser)
     params = {"masks": [], "sim_th": 0.5, "depth": 4, "max_children": 100}
-    run_id = train.log_run(result, data, project / "artifacts/parser", params, tags, "t", False)
+    run_id = train.log_run(
+        result, data, project / "artifacts/parser", params, tags, "t", False, project / "dvc.lock"
+    )
 
     run = MlflowClient(uri).get_run(run_id)
+    # the dvc.lock the run trained from is on the run (problem 43)
+    logged = MlflowClient(uri).download_artifacts(run_id, "lineage/dvc.lock", str(tmp_path))
+    assert Path(logged).read_bytes() == (project / "dvc.lock").read_bytes()
     for tag in (
         "git_sha",
         "git_dirty",
