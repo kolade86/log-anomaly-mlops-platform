@@ -1,0 +1,52 @@
+# Stage 9 on EKS, sandbox session 2, in order (Git Bash, repo root).
+# The cluster was already up (docs/runbook-eks.md); the UIs through scripts/eks_ports.sh.
+
+# DAG run 1, from the Airflow UI: skipped everything (new account, S3 empty)
+#   conf {"git_ref": "main", "force_all": false, "force_train": false}
+
+# DAG run 2, from the Airflow UI: rejected by the reproducibility gate (vc.lock)
+#   conf {"git_ref": "main", "force_all": true, "force_train": false}
+# Fix: PR #18 (fix/repro-gate-dvc-lock); merged; the images workflow built, signed and
+# pushed tag 36471ba21e20 and committed it to main (8383c19)
+git pull
+grep -rn "eks-image-tag" deploy/
+kubectl -n airflow get pods                                   # restarted on the new tag
+
+# DAG run 3, from the Airflow UI: registered v1 (challenger)
+#   conf {"git_ref": "main", "force_all": true, "force_train": false}
+
+# promotion (human gate)
+MLFLOW_TRACKING_URI=http://127.0.0.1:5000 python scripts/promote.py --version 1
+
+# Git: deploy/charts/log-anomaly/values-eks.yaml api.modelVersion: "" -> 1 (PR #19); Argo CD syncs
+kubectl -n log-anomaly get pods -o wide
+kubectl -n log-anomaly get svc
+curl http://127.0.0.1:8000/health/ready
+curl http://127.0.0.1:8000/info
+curl -s http://127.0.0.1:8000/metrics | head -6
+
+# replay and parity
+MLFLOW_TRACKING_URI=http://127.0.0.1:5000 mlflow artifacts download \
+  --artifact-uri "models:/log-anomaly-detector/1" --dst-path .replay/model-v1-eks
+python scripts/replay.py --port 8000 --blocks 2000 \
+  --compare-model .replay/model-v1-eks --compare-blocks 200
+# the 3 mismatches: a one-off local script re-scored the first 200 blocks
+# (replay.read_blocks) with .replay/model-v1-eks and compared each with the results CSV
+
+# self-heal and drift
+date +%T; kubectl -n log-anomaly delete deployment api
+kubectl -n log-anomaly get pods -w
+date +%T; kubectl -n log-anomaly scale deploy/api --replicas=3
+kubectl -n log-anomaly get deploy api
+
+# node drain with an in-cluster probe
+kubectl -n log-anomaly get pods -o wide
+kubectl get pods -A -o wide --field-selector spec.nodeName=<node>
+kubectl top nodes
+kubectl -n log-anomaly run probe --image=curlimages/curl --restart=Never --command -- \
+  sh -c 'while true; do printf "%s " "$(date +%T)"; curl -s -o /dev/null -w "%{http_code}\n" --max-time 2 http://api:8000/health/ready; sleep 1; done'
+date -u +%T; kubectl drain <node> --ignore-daemonsets --delete-emptydir-data
+date -u +%T; kubectl -n log-anomaly get pods -o wide
+kubectl -n log-anomaly logs probe | grep -vc " 200$"         # 0
+kubectl uncordon <node>
+kubectl -n log-anomaly delete pod probe
