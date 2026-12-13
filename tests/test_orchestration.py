@@ -444,6 +444,48 @@ def test_a_failed_remote_check_is_retried_not_permanent(tmp_path):
     assert not isinstance(err.value, pipeline.PermanentError)
 
 
+# seen live in a new account (stage 12): the JSON line, then DVC's warning about a
+# directory output that is in neither the local cache nor the remote
+CLOUD_THEN_WARNING = (
+    "{}\n"
+    "WARNING: Some of the cache files do not exist neither locally nor on remote. "
+    "Missing cache files:\n"
+    "name: artifacts/model, md5: " + "m" * 32 + ".dir\n"
+)
+
+
+def test_a_warning_after_the_json_is_ignored_and_the_missing_output_runs_the_stage(tmp_path):
+    clone = _Clone(tmp_path, {})
+    clone.dvc = lambda *a, **k: CLOUD_THEN_WARNING if "--cloud" in a else json.dumps(MISSING_DATA)
+    assert pipeline.decide(clone, "train") == ["artifacts/model is not in the DVC remote"]
+
+
+def test_a_warning_after_the_local_status_is_ignored(tmp_path):
+    clone = _Clone(tmp_path, IN_REMOTE)
+    local = json.dumps(MISSING_DATA) + "\nWARNING: Some of the cache files do not exist\n"
+    clone.dvc = lambda *a, **k: json.dumps(IN_REMOTE) if "--cloud" in a else local
+    assert pipeline.decide(clone, "train") == []
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        '{"a": "deleted"}',
+        'WARNING: before\n{"a": "deleted"}',
+        '{"a": "deleted"}\nWARNING: after\nmd5: x.dir',
+        '{"a": "new"}\n{"a": "deleted"}',  # the last object wins
+    ],
+)
+def test_json_object_finds_the_last_json_line(output):
+    assert pipeline.json_object(output) == {"a": "deleted"}
+
+
+@pytest.mark.parametrize("output", ["", "not json", "WARNING: x\n[1, 2]", "{broken"])
+def test_json_object_without_one_is_a_value_error(output):
+    with pytest.raises(ValueError, match="no JSON object"):
+        pipeline.json_object(output)
+
+
 def test_a_garbled_remote_answer_is_permanent(tmp_path):
     clone = _Clone(tmp_path, {})
     clone.dvc = lambda *a, **k: "not json" if "--cloud" in a else json.dumps(MISSING_DATA)
