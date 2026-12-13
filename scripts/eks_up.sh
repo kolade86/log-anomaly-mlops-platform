@@ -30,10 +30,11 @@ if [ "$MODE" = data ]; then
   bucket="log-anomaly-$ACCOUNT-dvc"
   dvc remote add --local --force eks "s3://$bucket"
   dvc remote modify --local eks region "$REGION"
-  # data/raw only: the pipeline makes everything else in the account (force_all)
+  # data/raw only: the pipeline makes everything else in the account (its stages run
+  # because their outputs aren't in the bucket yet)
   dvc push -r eks data/raw.dvc
   echo "pushed data/raw to s3://log-anomaly-<account-id>-dvc"
-  echo "next: trigger log_anomaly_training with {\"git_ref\": \"main\", \"force_all\": true}"
+  echo "next: trigger log_anomaly_training with {\"git_ref\": \"main\"}"
   exit 0
 fi
 
@@ -79,6 +80,6 @@ cat <<MSG
    the Applications; Argo CD then syncs log-anomaly, mlflow and airflow in ~5-10 min)
 
 7. scripts/eks_ports.sh (Argo CD and every UI), scripts/eks_up.sh data, then train
-   (force_all), promote and pin: docs/runbook-eks.md.
+   ({"git_ref": "main"}), promote and pin: docs/runbook-eks.md.
 MSG
 step "done"

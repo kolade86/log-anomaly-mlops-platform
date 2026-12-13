@@ -204,6 +204,39 @@ def test_the_images_workflow_builds_checks_and_publishes_every_image():
     assert "cosign attest --yes --type spdxjson" in run  # the SBOM, attached in ECR
 
 
+def test_signing_is_retried_and_a_rerun_signs_an_image_pushed_unsigned():
+    """Stage 9: a Rekor error after the push; the re-run found the tag and skipped."""
+    steps = {s.get("name"): s for s in load("images.yml")["jobs"]["publish"]["steps"]}
+    present = steps["Already in ECR, signed and attested?"]
+    assert "cosign verify " in present["run"] and "cosign verify-attestation" in present["run"]
+    assert "refs/heads/main" in present["env"]["IDENTITY"]  # only this workflow, on main
+    assert steps["Build and push"]["if"] == "steps.present.outputs.present == 'false'"
+    sign = steps["Sign (Cosign, keyless) and attach the SBOM"]
+    assert sign["if"] == "steps.present.outputs.signed == 'false'"
+    assert "steps.present.outputs.digest" in sign["env"]["DIGEST"]  # pushed earlier
+    assert "retry cosign sign --yes" in sign["run"]
+    assert "retry cosign attest --yes" in sign["run"]
+    assert "-ge 3" in sign["run"]  # 3 tries
+    names = list(steps)
+    assert names.index("Set up Cosign") < names.index("Already in ECR, signed and attested?")
+
+
+def test_image_sizes_mean_the_same_on_any_docker_image_store():
+    (size,) = [s for s in load("images.yml")["jobs"]["build"]["steps"] if s.get("name") == "Size"]
+    assert "du" in size["run"] and "-sxb /" in size["run"]  # the filesystem, inside the image
+    assert ".Size" not in size["run"]  # the compressed size with the containerd store
+    assert "io.containerd.snapshotter" in size["run"]  # which store, printed
+
+
+def test_the_eks_alert_routes_are_tested_with_amtool():
+    (step,) = [s for s in load("tests.yml")["jobs"]["deploy"]["steps"]
+               if s.get("name") == "amtool routes test (EKS)"]  # fmt: skip
+    run = step["run"]
+    assert "--verify.receivers" in run
+    assert "route sns,monitor-webhook alertname=FeatureDriftDetected severity=warning" in run
+    assert "route monitor-webhook alertname=CPUThrottlingHigh severity=info" in run
+
+
 def test_the_tag_commit_cannot_start_the_images_workflow_again():
     wf = load("images.yml")
     job = wf["jobs"]["tag-commit"]

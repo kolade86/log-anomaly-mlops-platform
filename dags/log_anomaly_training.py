@@ -94,7 +94,8 @@ def settings() -> pipeline.Settings:
         "force_all": Param(
             False,
             type="boolean",
-            description="run every stage even if DVC says it's current (a new account)",
+            description="run every stage even if DVC says it's current and its outputs are in "
+            "the DVC remote (a new account doesn't need it: its empty bucket runs them)",
         ),
     },
     default_args={"on_failure_callback": on_failure, **NO_RETRY},

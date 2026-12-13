@@ -8,9 +8,11 @@ Every task works the same way, so it can later run in its own pod
 2. **Receive `dvc.lock`** from the previous task (an XCom, a few KB) and write it
    into the clone: it names the exact data versions the previous stages made.
 3. **Run one DVC stage** (`dvc.yaml` stays the one definition of the commands).
-   A dry run decides first: if DVC says the stage is up to date, nothing is
-   downloaded. Otherwise only the stage's data inputs are pulled from the object
-   store, the stage runs, and its outputs are pushed back.
+   A dry run decides first: if DVC says the stage is up to date *and* every
+   output its dvc.lock entry names is in the DVC remote, nothing is downloaded
+   (a new account's empty bucket makes every stage run). Otherwise only the
+   stage's data inputs are pulled from the object store, the stage runs, and its
+   outputs are pushed back.
 4. **Hand on** the updated `dvc.lock`, and delete the workspace, pass or fail.
 
 Stage commands run in the pipeline virtualenv with the clone's `src/` first on
@@ -124,8 +126,9 @@ def pipeline_key(
 def forced_by(stage: str, force_train: bool, force_all: bool) -> str | None:
     """Why a stage runs whatever DVC says, or None (DVC decides).
 
-    force_all: every stage (a new account, where the outputs dvc.lock names were never
-    made there); force_train: the train stage only.
+    force_all: every stage, whatever DVC and the remote say; force_train: the train stage
+    only. A new account no longer needs force_all: a stage whose outputs aren't in the
+    DVC remote runs anyway (missing_from_remote).
     """
     if force_all:
         return "force_all"
@@ -216,6 +219,26 @@ def changes_to_run(stage: str, status: dict, lock: dict, dvc_files: dict[str, di
             reasons.append(
                 f"{path} changed upstream ({(md5 or '-')[:8]} -> {(produced[path] or '-')[:8]})"
             )
+    return reasons
+
+
+def missing_from_remote(stage: str, cloud_status: dict, lock: dict) -> list[str]:
+    """The stage's outputs (from its dvc.lock entry) not confirmed in the DVC remote.
+
+    `cloud_status` is `dvc status <stage> --cloud --json` in a fresh clone (no local
+    cache). There, an output that IS in the remote shows as "deleted" (missing
+    locally only); a file the remote lacks shows as "missing"; a directory whose
+    .dir listing the remote lacks doesn't show at all. So each output needs a
+    positive "deleted" for itself or every file in it; anything else means it's
+    missing, and the stage must run. Never assumed present.
+    """
+    entry = lock.get("stages", {}).get(stage) or {}
+    found = {path.replace("\\", "/"): state for path, state in cloud_status.items()}
+    reasons = []
+    for out in _hashes(entry.get("outs")):
+        states = [st for path, st in found.items() if path == out or path.startswith(out + "/")]
+        if not states or any(st != "deleted" for st in states):
+            reasons.append(f"{out} is not in the DVC remote")
     return reasons
 
 
@@ -441,10 +464,13 @@ def run_stage(
 
 
 def decide(ws: Workspace, stage: str) -> list[str]:
-    """Why the stage must run (empty: up to date), from `dvc status` and dvc.lock.
+    """Why the stage must run (empty: up to date), from `dvc status` and dvc.lock,
+    then, if that finds nothing, from `dvc status --cloud`: the outputs must be in
+    the DVC remote, or a later stage (or a new account) couldn't pull them.
 
-    A failure here is deterministic (DVC can't read the project, or its answer
-    makes no sense), so it's a PermanentError: retrying won't help.
+    A garbled answer is deterministic, so it's a PermanentError: retrying won't
+    help. A failed call to the remote (`dvc` exits non-zero) stays a
+    PipelineError, which Airflow retries.
     """
     try:
         status = json.loads(ws.dvc("status", stage, "--json").strip().splitlines()[-1])
@@ -456,7 +482,17 @@ def decide(ws: Workspace, stage: str) -> list[str]:
         lock = yaml.safe_load(ws.lock())
     except (PipelineError, OSError, ValueError, IndexError, yaml.YAMLError) as exc:
         raise PermanentError(f"stage {stage}: can't decide whether it must run: {exc}") from exc
-    return changes_to_run(stage, status, lock, dvc_files)
+    reasons = changes_to_run(stage, status, lock, dvc_files)
+    if reasons:
+        return reasons
+    output = ws.dvc("status", stage, "--cloud", "--json")  # PipelineError: retried
+    try:
+        cloud = json.loads(output.strip().splitlines()[-1])
+        if not isinstance(cloud, dict):
+            raise ValueError(f"expected a JSON object, got {cloud!r}")
+    except (ValueError, IndexError) as exc:
+        raise PermanentError(f"stage {stage}: can't read `dvc status --cloud`: {exc}") from exc
+    return missing_from_remote(stage, cloud, lock)
 
 
 def find_processed(settings: Settings, key: str) -> dict | None:

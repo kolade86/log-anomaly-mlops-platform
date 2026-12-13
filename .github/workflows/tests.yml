@@ -167,6 +167,22 @@ jobs:
               "$ALERTMANAGER_IMAGE" check-config /a/alertmanager.yaml
           done
 
+      # who gets what on EKS: email (SNS) for warning and critical, both firing and
+      # resolved (send_resolved, checked in infra_tests); info never emails
+      - name: amtool routes test (EKS)
+        run: |
+          set -e
+          route() {  # route <expected receivers> <labels...>
+            docker run --rm --entrypoint amtool -v "$RUNNER_TEMP/am-eks:/a:ro" -w /a \
+              "$ALERTMANAGER_IMAGE" config routes test --config.file=/a/alertmanager.yaml \
+              --verify.receivers="$1" "${@:2}"
+          }
+          route sns,monitor-webhook alertname=FeatureDriftDetected severity=warning
+          route sns,monitor-webhook alertname=UnknownLineRateHigh severity=warning
+          route sns,monitor-webhook alertname=ApiDown severity=critical
+          route monitor-webhook alertname=CPUThrottlingHigh severity=info
+          route null alertname=Watchdog severity=none
+
   repo:
     name: script modes, workflows, shellcheck, actionlint
     needs: changes

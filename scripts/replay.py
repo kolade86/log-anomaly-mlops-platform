@@ -26,8 +26,12 @@ sent, latency p50/p95/p99, and, joined with the labels in blocks.csv, the live
 precision, recall, F1 and false-positive rate for the blocks sent.
 
 --compare-model scores the same blocks with a local copy of the model (for
-example the DVC output artifacts/model) and reports whether the API's scores
-are identical (parity). It needs MLflow installed (the `train` extra).
+example the DVC output artifacts/model) and checks parity: scores within
+PARITY_TOLERANCE (1e-9) match, since two CPUs can round the last bit
+differently. A verdict that differs is a **boundary tie** when either score is
+within the tolerance of the model's threshold (a block is flagged only when its
+score is strictly above it), and a **mismatch** otherwise. Score or verdict
+mismatches make the exit code 1. It needs MLflow installed (the `train` extra).
 """
 
 from __future__ import annotations
@@ -53,6 +57,7 @@ ROOT = Path(__file__).resolve().parent.parent
 HELDOUT = ROOT / "data" / "splits" / "heldout.log"
 LABELS = ROOT / "data" / "splits" / "blocks.csv"
 RESULTS_DIR = ROOT / ".replay"
+PARITY_TOLERANCE = 1e-9
 FIELDS = ["block_id", "score", "is_anomaly", "unknown_lines", "n_lines", "model_version",
           "request_id"]  # fmt: skip
 
@@ -202,6 +207,7 @@ def compare(model_path: Path, blocks: dict[str, list[str]], results: list[dict])
     import pandas as pd
 
     model = mlflow.pyfunc.load_model(str(model_path))
+    config = json.loads((model_path / "artifacts" / "config.json").read_text(encoding="utf-8"))
     frame = pd.DataFrame(
         {
             "line": [line for lines in blocks.values() for line in lines],
@@ -209,16 +215,61 @@ def compare(model_path: Path, blocks: dict[str, list[str]], results: list[dict])
         }
     )
     local = model.predict(frame).set_index("block_id")
-    api = {r["block_id"]: r for r in results if r["block_id"] in blocks}
-    diffs = [abs(api[b]["score"] - float(local.loc[b, "score"])) for b in api]
+    scored = {
+        b: {"score": float(local.loc[b, "score"]), "is_anomaly": bool(local.loc[b, "is_anomaly"])}
+        for b in blocks
+    }
+    api = [r for r in results if r["block_id"] in blocks]
+    return parity(api, scored, float(config["threshold"]))
+
+
+def parity(api: list[dict], local: dict[str, dict], threshold: float,
+           tolerance: float = PARITY_TOLERANCE) -> dict:  # fmt: skip
+    """Compare the API's scores and verdicts with local ones, block by block.
+
+    A score matches when within `tolerance`. A differing verdict is a boundary tie
+    when either score is within `tolerance` of the threshold (a last-bit rounding
+    difference decides it), otherwise a mismatch. Ties are listed, not hidden.
+    """
+    diffs, score_mismatches, ties, verdict_mismatches = [], [], [], []
+    for r in api:
+        mine = local[r["block_id"]]
+        diff = abs(float(r["score"]) - mine["score"])
+        diffs.append(diff)
+        if diff > tolerance:
+            score_mismatches.append(r["block_id"])
+        if bool(r["is_anomaly"]) != mine["is_anomaly"]:
+            near = min(abs(float(r["score"]) - threshold), abs(mine["score"] - threshold))
+            (ties if near <= tolerance else verdict_mismatches).append(r["block_id"])
     return {
         "blocks": len(api),
+        "tolerance": tolerance,
+        "threshold": threshold,
+        "matching_scores": len(api) - len(score_mismatches),
         "identical_scores": sum(d == 0.0 for d in diffs),
         "max_abs_diff": max(diffs, default=float("nan")),
-        "same_is_anomaly": sum(
-            api[b]["is_anomaly"] == bool(local.loc[b, "is_anomaly"]) for b in api
-        ),  # fmt: skip
+        "score_mismatches": score_mismatches,
+        "boundary_ties": ties,
+        "verdict_mismatches": verdict_mismatches,
+        "ok": not score_mismatches and not verdict_mismatches,
     }
+
+
+def parity_lines(p: dict) -> list[str]:
+    """The parity summary, e.g. "200 match within 1e-09; 3 boundary ties (score = threshold)"."""
+    lines = [
+        f"{p['matching_scores']} of {p['blocks']} match within {p['tolerance']:g} "
+        f"({p['identical_scores']} identical, max abs diff {p['max_abs_diff']:g}); "
+        f"{len(p['boundary_ties'])} boundary ties (score = threshold {p['threshold']!r}); "
+        f"{len(p['verdict_mismatches'])} verdict mismatches"
+    ]
+    for label, ids in (("boundary tie", p["boundary_ties"]),
+                       ("SCORE MISMATCH", p["score_mismatches"]),
+                       ("VERDICT MISMATCH", p["verdict_mismatches"])):  # fmt: skip
+        lines += [f"  {label}: {b}" for b in ids[:10]]
+        if len(ids) > 10:
+            lines.append(f"  ... and {len(ids) - 10} more")
+    return lines
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -347,8 +398,11 @@ def main(argv: list[str] | None = None) -> int:
         subset = dict(list(blocks.items())[: args.compare_blocks])
         p = compare(args.compare_model, subset, results)
         print(f"  parity           {p['blocks']} blocks vs {args.compare_model}: "
-              f"{p['identical_scores']} identical scores (max abs diff {p['max_abs_diff']:g}), "
-              f"{p['same_is_anomaly']} same is_anomaly")  # fmt: skip
+              f"{'ok' if p['ok'] else 'FAILED'}")  # fmt: skip
+        for line in parity_lines(p):
+            print(f"                   {line}")
+        if not p["ok"]:
+            return 1
     return 1 if errors else 0
 
 
