@@ -34,13 +34,3 @@ variable "alerting" {
     region      = string
   })
 }
-
-variable "load_balancer_controller" {
-  description = "Stage 16 (optional): the AWS Load Balancer Controller's settings (clusterName, region, vpcId: the pods can't read them from IMDS). null: not installed."
-  type = object({
-    clusterName = string
-    region      = string
-    vpcId       = string
-  })
-  default = null
-}

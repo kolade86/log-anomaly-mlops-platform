@@ -1,10 +1,8 @@
 """The API's canary (stage 12): an Argo Rollouts Rollout with an analysis between steps,
-by replica count (kind, and EKS by default) or ALB weights (EKS with Terraform's
-enable_alb, stage 16), and the champion reconciler. Renders the
-log-anomaly chart with helm (no cluster)."""
+split by replica count (kind and EKS: no load balancer), and the champion reconciler.
+Renders the log-anomaly chart with helm (no cluster)."""
 
 import functools
-import json
 import os
 import re
 import shutil
@@ -16,7 +14,6 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 CHART = ROOT / "deploy/charts/log-anomaly"
-CIDR = "203.0.113.10/32"
 
 if shutil.which("helm") is None and not os.environ.get("CI"):
     pytest.skip("helm is not installed (CI always runs this)", allow_module_level=True)
@@ -32,13 +29,8 @@ def helm(env: str, *extra: str) -> subprocess.CompletedProcess:
 
 
 @functools.cache
-def render(
-    env: str, cidrs: tuple[str, ...] = (CIDR,), alb: bool = False
-) -> dict[tuple[str, str], dict]:
-    extra = ["--set-json", f"canary.alb.inboundCidrs={json.dumps(list(cidrs))}"]
-    if alb:  # what the Applications pass with Terraform's enable_alb
-        extra += ["--set", "canary.trafficRouting=alb"]
-    r = helm(env, *extra)
+def render(env: str) -> dict[tuple[str, str], dict]:
+    r = helm(env)
     assert r.returncode == 0, r.stderr
     docs = [d for d in yaml.safe_load_all(r.stdout) if isinstance(d, dict)]
     return {(d["kind"], d["metadata"]["name"]): d for d in docs}
@@ -69,39 +61,10 @@ def test_the_api_is_a_rollout_with_analysis_between_the_steps(env):
 
 
 @pytest.mark.parametrize("env", ["kind", "eks"])
-def test_by_default_the_canary_splits_by_replica_count(env):
-    canary = render(env)[("Rollout", "api")]["spec"]["strategy"]["canary"]
-    assert "trafficRouting" not in canary
-    assert ("Ingress", "api") not in render(env)
-
-
-def test_with_the_alb_eks_routes_by_alb_weights():
-    eks = render("eks", alb=True)[("Rollout", "api")]["spec"]["strategy"]["canary"]
-    assert eks["trafficRouting"] == {"alb": {"ingress": "api", "servicePort": 8000}}
-
-
-def test_the_alb_is_http_and_open_only_to_admin_cidrs():
-    ing = render("eks", (CIDR, "198.51.100.0/24"), alb=True)[("Ingress", "api")]
-    ann = ing["metadata"]["annotations"]
-    assert ing["spec"]["ingressClassName"] == "alb"
-    assert ann["alb.ingress.kubernetes.io/scheme"] == "internet-facing"
-    assert ann["alb.ingress.kubernetes.io/target-type"] == "ip"
-    assert json.loads(ann["alb.ingress.kubernetes.io/listen-ports"]) == [{"HTTP": 80}]
-    assert ann["alb.ingress.kubernetes.io/inbound-cidrs"] == f"{CIDR},198.51.100.0/24"
-    backend = ing["spec"]["rules"][0]["http"]["paths"][0]["backend"]["service"]
-    assert backend == {"name": "api-stable", "port": {"name": "use-annotation"}}
-
-
-@pytest.mark.parametrize("cidrs", [[], ["0.0.0.0/0"], [CIDR, "::/0"]])
-def test_an_alb_open_to_everyone_does_not_render(cidrs):
-    r = helm("eks", "--set", "canary.trafficRouting=alb",
-             "--set-json", f"canary.alb.inboundCidrs={json.dumps(cidrs)}")  # fmt: skip
-    assert r.returncode != 0 and "inboundCidrs" in r.stderr
-
-
-def test_an_unknown_traffic_routing_does_not_render():
-    r = helm("kind", "--set", "canary.trafficRouting=nginx")
-    assert r.returncode != 0
+def test_the_canary_splits_by_replica_count_without_a_load_balancer(env):
+    docs = render(env)
+    assert "trafficRouting" not in docs[("Rollout", "api")]["spec"]["strategy"]["canary"]
+    assert not [k for k in docs if k[0] == "Ingress"]
 
 
 @pytest.mark.parametrize("env", ["kind", "eks"])

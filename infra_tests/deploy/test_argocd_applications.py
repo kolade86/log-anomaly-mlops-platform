@@ -124,17 +124,11 @@ def test_the_eks_secrets_come_with_their_applications():
         assert not [d for d in docs if d.get("kind") == "ExternalSecret"]
 
 
-@pytest.mark.parametrize("alb", [False, True])
-def test_the_alb_routing_comes_only_with_terraforms_enable_alb(alb):
-    facts = {k: v for k, v in budget.EKS_FACTS.items() if alb or k != "alb"}
+def test_the_applications_pass_no_canary_routing():
+    """No load balancer: the chart's canary settings come from Git alone."""
     args = ["applications", "deploy/argocd/applications", "-n", "argocd", "--set", "env=eks",
             "--set", "repoURL=https://example.invalid/repo.git",
-            "--set-json", f"facts={json.dumps(facts)}"]  # fmt: skip
+            "--set-json", f"facts={json.dumps(budget.EKS_FACTS)}"]  # fmt: skip
     apps = [d for d in budget.helm_template(args) if d.get("kind") == "Application"]
     (app,) = [d for d in apps if d["metadata"]["name"] == "log-anomaly"]
-    inline = app["spec"]["sources"][0]["helm"].get("valuesObject") or {}
-    if alb:
-        cidrs = facts["alb"]["inboundCidrs"]
-        assert inline["canary"] == {"trafficRouting": "alb", "alb": {"inboundCidrs": cidrs}}
-    else:
-        assert "canary" not in inline  # values-eks.yaml: trafficRouting none
+    assert "canary" not in (app["spec"]["sources"][0]["helm"].get("valuesObject") or {})

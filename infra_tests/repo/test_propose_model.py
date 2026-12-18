@@ -25,6 +25,7 @@ VERSIONS = {
     "3": ("fail", "fail", None),
     "4": ("bypassed-demo", "bypassed-demo", "bad-threshold"),
     "5": ("pass", "fail", None),  # the version says pass, its run doesn't
+    "42": ("pass", "pass", None),  # pinned nowhere, so proposing it changes the line
 }
 
 
@@ -108,10 +109,10 @@ pytestmark = pytest.mark.skipif(not _bash(), reason="needs bash")
 
 @pytest.mark.parametrize("env", ["eks", "kind"])
 def test_a_passed_version_changes_only_the_model_version_line(repo, mlflow_url, env):
-    r = run(repo, mlflow_url, "2", "--env", env)
+    r = run(repo, mlflow_url, "42", "--env", env)
     assert r.returncode == 0, r.stderr
     ((old, new),) = changed_lines(repo, env)
-    assert old.startswith("  modelVersion:") and new.startswith('  modelVersion: "2"')
+    assert old.startswith("  modelVersion:") and new.startswith('  modelVersion: "42"')
     assert old.split("#")[1:] == new.split("#")[1:]  # a trailing comment stays
     assert "git push" in r.stdout and "Nothing is committed or pushed" in r.stdout
     # nothing committed

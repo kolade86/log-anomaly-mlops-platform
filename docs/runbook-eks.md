@@ -22,8 +22,7 @@ Who does what:
   Terraform installs Argo CD, External Secrets Operator, `platform-base` (the namespaces,
   priority classes, `postgres.external` and the ClusterSecretStore),
   kube-prometheus-stack (with node-exporter and kube-state-metrics, and Alertmanager's
-  SNS receiver), Argo Rollouts (charts pinned in `deploy/addons.yaml`; with
-  `enable_alb`, stage 16, also the AWS Load Balancer Controller) and the three Argo CD
+  SNS receiver), Argo Rollouts (charts pinned in `deploy/addons.yaml`) and the three Argo CD
   Applications (`deploy/argocd/applications`). metrics-server is an EKS add-on.
 - **Argo CD:** the three Applications, from Git: `log-anomaly` (the API, the monitor,
   their ServiceMonitors, our Prometheus rules and dashboards), `mlflow` (with its
@@ -60,7 +59,7 @@ Times in **bold** were measured in session 1 (12 Dec 2026); the others are estim
 | # | Step | Who | What happens | Time |
 |---|---|---|---|---|
 | 1 | `scripts/eks_up.sh` | you, locally | Checks the identity and region; creates the state bucket `log-anomaly-<account-id>-tfstate` and runs `terraform init` (`terraform/bootstrap-backend.sh`); prints the next steps (no account ID or ARN on screen) | ~1 min |
-| 2 | `terraform.tfvars` | you, locally | Copy `terraform/environments/dev/terraform.tfvars.example` and fill it in: `region`, `app_role_mode = "shared"`, `github` (owner, repo and their numeric IDs from `https://api.github.com/repos/<owner>/<repo>`), `alert_email` (where alerts are mailed; personal: only in this gitignored file), `install_argocd = false`, `repo_url`, `enable_alb = false` (stage 16 only: then also `admin_cidrs`). **No account ID anywhere:** the account comes from your credentials at apply time, and whoever runs the apply becomes the cluster admin (an assumed-role session counts as its role). `eks_admin_principal_arns` only to name other admins (yourself included) | ~5 min |
+| 2 | `terraform.tfvars` | you, locally | Copy `terraform/environments/dev/terraform.tfvars.example` and fill it in: `region`, `app_role_mode = "shared"`, `github` (owner, repo and their numeric IDs from `https://api.github.com/repos/<owner>/<repo>`), `alert_email` (where alerts are mailed; personal: only in this gitignored file), `install_argocd = false`, `repo_url`. **No account ID anywhere:** the account comes from your credentials at apply time, and whoever runs the apply becomes the cluster admin (an assumed-role session counts as its role). `eks_admin_principal_arns` only to name other admins (yourself included) | ~5 min |
 | 3 | **First apply** (`install_argocd = false`): `terraform -chdir=terraform/environments/dev apply` | you, locally | The whole AWS layer: network, EKS with add-ons and 5 nodes (maxPods 30), RDS, S3, ECR, IAM, the Secrets Manager secrets (values generated, never in state), the SNS topic and its email subscription, and GitHub's OIDC provider with `github-terraform` and `github-build`. No Argo CD yet | **~20 min** (EKS ~10, nodes ~4, RDS in parallel) |
 | 4 | **Confirm the alerts subscription** | you, by email | AWS mails `alert_email` "AWS Notification - Subscription Confirmation": click *Confirm subscription*. Until then the subscription is "pending confirmation" and nothing is mailed. Check: `aws sns list-subscriptions-by-topic --topic-arn "$(terraform -chdir=terraform/environments/dev output -raw alerts_topic_arn)"` (a `SubscriptionArn` that isn't `PendingConfirmation`) | ~1 min |
 | 5 | **Set `AWS_ACCOUNT_ID`** (and `AWS_REGION`) | you, on GitHub | Repository variables (Settings > Secrets and variables > Actions > Variables): `AWS_ACCOUNT_ID` (`aws sts get-caller-identity --query Account --output text`: the only place the account ID is written down), `AWS_REGION`. A set `AWS_ACCOUNT_ID` is what turns the workflows' AWS steps on | ~2 min |
@@ -102,9 +101,8 @@ Git is the gate; the registry follows production.
 2. **Review and merge** the PR on GitHub.
 3. **The canary:** Argo CD syncs and the `api` Rollout starts. Steps: 25% → analysis →
    50% → analysis → 100%, about 8.5 minutes on kind. The split is by pod count (on kind
-   and, by default, on EKS): with 2 replicas, "25%" is 1 canary pod next to 2 stable
-   ones (about 33% of the traffic), "50%" is 1 and 1. With an ALB (stage 16, below) the
-   weights are exact.
+   and EKS: no load balancer): with 2 replicas, "25%" is 1 canary pod next to 2 stable
+   ones (about 33% of the traffic), "50%" is 1 and 1.
 4. **The analysis** (AnalysisTemplate `api-canary`, the canary's pods only, 2
    measurements a minute apart after 3 minutes, over 3-minute windows): 5xx rate under
    1%; p95 `/detect` latency under 250 ms for requests of ≤ 50 groups (the SLO); anomaly
@@ -196,28 +194,6 @@ described above; MLflow, Airflow and the API through `scripts/eks_ports.sh`.
 6. **Done:** Healthy, `curl -s 127.0.0.1:8000/info` shows vN. Within 2 minutes (the
    reconcile CronJob's period) `champion` = N, with the version tag `previous_champion`
    naming the one before. Then stop the replay pod.
-
-### Stage 16 (optional): the canary's weights on an ALB
-
-**Built and tested offline, not yet run on EKS.** `enable_alb = true` (and `admin_cidrs
-= ["<your-ip>/32"]`, personal: only in `terraform.tfvars`) adds the AWS Load Balancer
-Controller (chart pinned in `deploy/addons.yaml`), its IAM role through Pod Identity
-(7 roles shared, 10 per_app: the sandbox's whole limit; the first ALB may also create
-Elastic Load Balancing's service-linked role), and passes `trafficRouting: alb` and the
-ALB's inbound CIDRs to the Application. The API then gets one internet-facing ALB, HTTP
-on port 80, open only to `admin_cidrs`; the canary's weights are exact (`api-stable` and
-`api-canary` target groups). Replay goes through the ALB from an address in
-`admin_cidrs`:
-`python scripts/replay.py --url "http://$(kubectl -n log-anomaly get ingress api -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')" --blocks 40000 --batch 25 --rate 2`.
-
-What the offline tests cover: the chart's Rollout, Ingress and annotations, the refusal of
-an empty or open CIDR list (chart and Terraform), the role, release and Pod Identity
-association in `terraform test`, and the budget with the controller counted. The EKS run
-for this stage is planned as: one good-model canary through the ALB (25 → 50 → 100,
-analysis passing, `champion` moved by the reconciler), then `scripts/eks_down.sh` (the
-Ingress and the ALB deleted first, then everything). The abort, the inconclusive pause
-and the rollback are proven on kind only
-([results](results/2026-12-13-stage12-kind/README.md)).
 
 ## After start-up: replay, parity and failure tests
 
@@ -348,7 +324,7 @@ that.
 
 | # | Step | Who | What happens | Time |
 |---|---|---|---|---|
-| 1 | `scripts/eks_down.sh` | you, locally | With an ALB (stage 16): turns off sync on `log-anomaly`, deletes the API's Ingress and waits until the controller has deleted the ALB (its network interfaces would block deleting the VPC). Then deletes the three Applications and waits until Argo CD has removed what they deployed; `terraform destroy` of the whole root (buckets and repositories are emptied: `force_destroy`; secrets deleted without a recovery window; the SNS topic and subscription; GitHub's OIDC trust included); lists anything still tagged `project=log-anomaly` (the tag index lags a few minutes) and counts the instances (expect 0) | 15–25 min |
+| 1 | `scripts/eks_down.sh` | you, locally | Deletes the three Applications and waits until Argo CD has removed what they deployed; `terraform destroy` of the whole root (buckets and repositories are emptied: `force_destroy`; secrets deleted without a recovery window; the SNS topic and subscription; GitHub's OIDC trust included); lists anything still tagged `project=log-anomaly` (the tag index lags a few minutes) and counts the instances (expect 0) | 15–25 min |
 | 2 | Delete the `AWS_ACCOUNT_ID` repository variable | you, on GitHub | The AWS steps skip from now on | — |
 
 If `terraform destroy` fails, run `scripts/eks_down.sh` again: it picks up where it stopped. A

@@ -79,15 +79,12 @@ def test_terraform_and_kind_install_the_same_addons_from_one_pin_list():
     # deploy/addons.yaml pins every add-on once; Terraform (EKS) and kind_up.sh (kind) read it
     addons = yaml.safe_load((ROOT / "deploy/addons.yaml").read_text())
     assert set(addons) == {"argocd", "external-secrets", "kube-prometheus-stack",
-                           "argo-rollouts", "metrics-server",
-                           "aws-load-balancer-controller"}  # fmt: skip
+                           "argo-rollouts", "metrics-server"}  # fmt: skip
     assert addons["metrics-server"]["envs"] == ["kind"]  # EKS: the managed add-on
     assert addons["external-secrets"]["envs"] == ["eks"]
-    assert addons["aws-load-balancer-controller"]["envs"] == ["eks"]  # kind: replica weights
     cluster = (TF / "modules/cluster/main.tf").read_text()
     assert 'file("${var.deploy_dir}/addons.yaml")' in cluster
-    for name in ("argocd", "external-secrets", "kube-prometheus-stack", "argo-rollouts",
-                 "aws-load-balancer-controller"):  # fmt: skip
+    for name in ("argocd", "external-secrets", "kube-prometheus-stack", "argo-rollouts"):
         assert f'local.addons["{name}"].version' in cluster, name
     kind_up = (ROOT / "scripts/kind_up.sh").read_text()
     assert "deploy/addons.yaml" in kind_up
@@ -121,12 +118,11 @@ def test_terraform_avoids_what_the_sandbox_forbids():
 
 
 def test_iam_roles_fit_the_sandbox_limit():
-    # cluster, node, eso, lb_controller plus app (for_each: platform, or 4 per_app
-    # roles), and the github-oidc module's github-terraform and github-build: 7 (shared)
-    # or 10 (per_app, the whole limit)
+    # cluster, node, eso plus app (for_each: platform, or 4 per_app roles), and the
+    # github-oidc module's github-terraform and github-build: 6 (shared) or 9 (per_app)
     iam = (TF / "modules/iam/main.tf").read_text()
     assert re.findall(r'^resource "aws_iam_role" "(\w+)"', iam, re.M) == [
-        "cluster", "node", "eso", "lb_controller", "app"
+        "cluster", "node", "eso", "app"
     ]  # fmt: skip
     oidc = (TF / "modules/github-oidc/main.tf").read_text()
     assert len(re.findall(r'^resource "aws_iam_role" ', oidc, re.M)) == 2

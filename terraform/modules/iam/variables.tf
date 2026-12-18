@@ -17,9 +17,3 @@ variable "secrets_arn_prefix" {
   description = "ESO may read the secrets whose ARN starts with this (arn:...:secret:log-anomaly/)."
   type        = string
 }
-
-variable "lb_controller" {
-  description = "Create the AWS Load Balancer Controller's role (the API's ALB, stage 16)."
-  type        = bool
-  default     = false
-}

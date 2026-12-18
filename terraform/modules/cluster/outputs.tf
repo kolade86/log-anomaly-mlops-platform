@@ -5,9 +5,7 @@ output "applications_values" {
 
 output "addon_versions" {
   description = "The add-on charts installed, by name (deploy/addons.yaml)."
-  value = { for name, a in local.addons : name => a.version if contains(a.envs, "eks") && (
-    name != "aws-load-balancer-controller" || var.load_balancer_controller != null
-  ) }
+  value       = { for name, a in local.addons : name => a.version if contains(a.envs, "eks") }
 }
 
 output "fact_names" {

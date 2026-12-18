@@ -39,8 +39,8 @@ api:
 
 # The API's canary (Argo Rollouts; templates/api.yaml and api-analysis.yaml). About 10
 # minutes in all: 25% (start ~1 min, analysis 4 min), 50% (~1 min, 4 min), then 100%.
+# The split is by replica count: no load balancer (docs/sandbox-tradeoffs.md).
 canary:
-  trafficRouting: none  # none: by replica count; alb: ALB weights (EKS, stage 16)
   weights: [25, 50]     # each followed by an analysis step; then 100%
   progressDeadlineSeconds: 600  # a canary not ready by then (its model won't load) aborts
   analysis:
@@ -59,8 +59,6 @@ canary:
     p95LatencySeconds: 0.25  # the latency SLO (docs/slo.md)
     anomalyRateFactor: 3     # canary/stable anomaly rate within 1/3 to 3x
     maxUnknownRateIncrease: 0.005  # canary minus stable unknown-line rate (absolute)
-  alb:
-    inboundCidrs: []  # from Terraform (enable_alb, admin_cidrs): who may reach the ALB
 
 # Keeps the registry's champion alias on what's served once a rollout is complete
 # (log_anomaly.registry.reconcile), in the monitor's image.

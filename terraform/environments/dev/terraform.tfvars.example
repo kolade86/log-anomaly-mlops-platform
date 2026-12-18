@@ -25,12 +25,6 @@ alert_email = ""
 # --- the second apply ------------------------------------------------------------------
 # First apply: install_argocd = false. Then run the images workflow on main, and set:
 install_argocd  = false # true for the second apply: Argo CD, the add-ons, the Applications
-# Stage 16 (optional, not yet run on EKS): an ALB for the canary's weights, with the AWS
-# Load Balancer Controller and its role (one more role). Off: the canary splits by
-# replica count. With it on, admin_cidrs (your own address; personal: only in
-# terraform.tfvars) are the only sources the ALB accepts.
-enable_alb = false
-# admin_cidrs = ["<your-ip>/32"]
 repo_url        = "https://github.com/<owner>/<repo>.git"
 target_revision = "main"
 # No image tag here: it's in Git (values-eks.yaml, scripts/set_image_tag.sh).
