@@ -32,7 +32,7 @@ stages:
       - artifacts/parser
       - data/splits/train.log
       - data/splits/heldout.log
-      - data/splits/ct.log
+      - data/ct  # the published CT slice (data/ct.dvc): empty until it's published
       - data/splits/blocks.csv
       - data/splits/summary.json  # row and anomaly counts are checked against it
       - src/log_anomaly/features
@@ -50,6 +50,7 @@ stages:
     deps:
       - data/features/train.parquet
       - data/features/heldout.parquet
+      - data/features/ct.parquet  # fitted on with train once the CT slice is published
       - data/splits/blocks.csv
       - artifacts/parser
       # the code the model ships (packaging.MODEL_CODE_FILES, except the package's

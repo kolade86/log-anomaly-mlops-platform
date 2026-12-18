@@ -24,7 +24,11 @@ Evaluation design:
   model version is scored on the same blocks, so in stage 4 a challenger and
   the champion are always compared on identical data. It never influences
   fitting or the threshold.
-- The CT slice isn't touched.
+- **CT slice:** once published (data/ct.dvc, so `data/features/ct.parquet` has
+  rows), its blocks join the train blocks: fit and validation are then cut from
+  train + CT by first-seen time, so validation is the newest blocks. Unpublished
+  (no rows), the model is exactly the train-only one. Held-out stays the
+  benchmark either way.
 
 Labels are used only to evaluate. Local outputs (the MLflow-format model in
 artifacts/model, deterministic metrics, separate timings) are always written;
@@ -87,10 +91,15 @@ class Dataset:
 def load_data(features_dir: Path, blocks_csv: Path, validation_fraction: float) -> Dataset:
     train = pd.read_parquet(features_dir / "train.parquet")
     heldout = pd.read_parquet(features_dir / "heldout.parquet")
+    ct_path = features_dir / "ct.parquet"
+    ct = pd.read_parquet(ct_path) if ct_path.exists() else train.iloc[:0]
+    splits = {"train", "ct"} if len(ct) else {"train"}  # the CT slice once published
     blocks = pd.read_csv(blocks_csv, usecols=["block_id", "first_seen", "split"], dtype="str")
-    blocks = blocks[blocks["split"] == "train"]
+    blocks = blocks[blocks["split"].isin(splits)]
+    if len(ct):
+        train = pd.concat([train, ct], ignore_index=True)
     if set(blocks["block_id"]) != set(train["block_id"]):
-        raise ValueError("train.parquet and the train blocks in blocks.csv differ")
+        raise ValueError(f"the features and the {sorted(splits)} blocks in blocks.csv differ")
     fit_ids, val_ids = split_by_time(blocks, validation_fraction)
     in_val = train["block_id"].isin(val_ids)
     return Dataset(
@@ -213,6 +222,9 @@ def lineage(lock_path: Path, parser: Parser) -> dict:
     def out_md5(stage: str, path: str) -> str:
         return next(o["md5"] for o in lock[stage]["outs"] if o["path"] == path)
 
+    def dep_md5(stage: str, path: str) -> str:
+        return next((d["md5"] for d in lock[stage].get("deps", []) if d["path"] == path), "none")
+
     status = _git("status", "--porcelain", strip=False)
     changes = None if status is None else changed_paths(status)
     return {
@@ -224,6 +236,9 @@ def lineage(lock_path: Path, parser: Parser) -> dict:
         "dvc_md5_features_train": out_md5("features", "data/features/train.parquet"),
         "dvc_md5_features_heldout": out_md5("features", "data/features/heldout.parquet"),
         "dvc_md5_parser": out_md5("parse", "artifacts/parser"),
+        # the data versions (data/raw.dvc, data/ct.dvc) this run was trained on
+        "dvc_md5_data_raw": dep_md5("split", "data/raw") if "split" in lock else "none",
+        "dvc_md5_data_ct": dep_md5("features", "data/ct"),
         "parser_version": parser.version,
     }
 

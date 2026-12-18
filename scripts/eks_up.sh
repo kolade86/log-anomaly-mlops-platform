@@ -30,10 +30,11 @@ if [ "$MODE" = data ]; then
   bucket="log-anomaly-$ACCOUNT-dvc"
   dvc remote add --local --force eks "s3://$bucket"
   dvc remote modify --local eks region "$REGION"
-  # data/raw only: the pipeline makes everything else in the account (its stages run
-  # because their outputs aren't in the bucket yet)
-  dvc push -r eks data/raw.dvc
-  echo "pushed data/raw to s3://log-anomaly-<account-id>-dvc"
+  # the tracked data only (data/raw, and data/ct, the published CT slice): the pipeline
+  # makes everything else in the account (its stages run because their outputs aren't
+  # in the bucket yet)
+  dvc push -r eks data/raw.dvc data/ct.dvc
+  echo "pushed data/raw and data/ct to s3://log-anomaly-<account-id>-dvc"
   echo "next: trigger log_anomaly_training with {\"git_ref\": \"main\"}"
   exit 0
 fi

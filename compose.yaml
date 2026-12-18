@@ -52,7 +52,11 @@ x-airflow: &airflow
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
     AIRFLOW__CORE__PARALLELISM: "4"
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
-    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"  # schedule=None: runs only when triggered
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+    # continuous training: the DAG runs every 15 minutes on PIPELINE_GIT_REF; a run
+    # whose commit and data were already processed skips (dags/log_anomaly_training.py)
+    PIPELINE_SCHEDULE: "*/15 * * * *"
+    PIPELINE_GIT_REF: ${PIPELINE_GIT_REF:-main}
     AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:?set AIRFLOW_FERNET_KEY in .env}
     AIRFLOW__API__SECRET_KEY: ${AIRFLOW_API_SECRET_KEY:?set AIRFLOW_API_SECRET_KEY in .env}
     AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?set AIRFLOW_JWT_SECRET in .env}

@@ -12,6 +12,11 @@ or with no valid header) and `n_lines`.
 The `label` column (1 = anomaly, 0 = normal) is attached separately, from
 data/splits/blocks.csv, and is for evaluation only: never a model input. Use
 `to_x` to get the model inputs without `block_id` and `label`.
+
+The CT rows come from the *published* CT slice, data/ct/ct.log (tracked by
+data/ct.dvc), not from the split's data/splits/ct.log. Until the slice is
+published that file is empty, and ct.parquet has no rows; once published it
+must match the split's CT counts exactly.
 """
 
 from __future__ import annotations
@@ -106,6 +111,7 @@ def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description="Featurize the three splits.")
     ap.add_argument("--parser", type=Path, default=Path("artifacts/parser"))
     ap.add_argument("--splits", type=Path, default=Path("data/splits"))
+    ap.add_argument("--ct", type=Path, default=Path("data/ct/ct.log"), help="published CT slice")
     ap.add_argument("--out", type=Path, default=Path("data/features"))
     args = ap.parse_args(argv)
 
@@ -118,7 +124,8 @@ def main(argv: list[str] | None = None) -> None:
     for name in SPLITS:
         start = time.perf_counter()
         stats: Counter = Counter()
-        with (args.splits / f"{name}.log").open("rb") as f:
+        source = args.ct if name == "ct" else args.splits / f"{name}.log"
+        with source.open("rb") as f:
             df = featurize(f, parser, stats)
         df = attach_labels(df, args.splits / "blocks.csv")
         df.to_parquet(args.out / f"{name}.parquet", index=False, engine="pyarrow")
@@ -126,11 +133,14 @@ def main(argv: list[str] | None = None) -> None:
 
         rows, anomalies = len(df), int(df["label"].sum())
         expected = stage1[name]
+        published = name != "ct" or rows > 0  # an empty CT slice: not published yet
         checks = {
             "rows": (rows, expected["blocks"]),
             "anomalies": (anomalies, expected["anomalies"]),
             "lines": (int(df["n_lines"].sum()), expected["lines"]),
         }
+        if not published:
+            checks = {}
         for what, (got, want) in checks.items():
             if got != want:
                 raise SystemExit(f"{name}: {what} is {got}, but stage 1 has {want}")
@@ -138,17 +148,18 @@ def main(argv: list[str] | None = None) -> None:
             "rows": rows,
             "lines": stats["lines"],
             "unknown_lines": stats["unknown_lines"],
-            "unknown_rate": round(stats["unknown_lines"] / stats["lines"], 8),
+            "unknown_rate": round(stats["unknown_lines"] / stats["lines"], 8) if rows else 0.0,
             "malformed_lines": stats["malformed_lines"],
             "lines_without_block": stats["lines_without_block"],
             "unlabelled_rows": int(df["label"].isna().sum()),
             "anomalies": anomalies,
-            "anomaly_rate": round(anomalies / rows, 6),
-            "matches_stage1": True,
+            "anomaly_rate": round(anomalies / rows, 6) if rows else 0.0,
+            "matches_stage1": published,
+            "published": published,
         }
         timing[name] = {
             "seconds": round(seconds, 1),
-            "lines_per_second": round(stats["lines"] / seconds),
+            "lines_per_second": round(stats["lines"] / seconds) if seconds else 0,
         }
         print(f"{name}: {rows} rows, {stats['lines']} lines in {seconds:.1f} s", file=sys.stderr)
 

@@ -7,6 +7,11 @@
   (from the `git_ref` param), so only committed, pushed code runs.
 - Tasks share no filesystem: data moves through the object store, and the
   dvc.lock moves from task to task as an XCom.
+- Schedule and default ref come from the environment: PIPELINE_SCHEDULE (a cron
+  string; unset means triggered only, as on kind and EKS) and PIPELINE_GIT_REF
+  (default "main"). Compose sets a 15-minute schedule; an unchanged commit and
+  data version then skips at `check_already_done`, so only new data or code
+  trains (continuous training).
 - One run at a time (`max_active_runs=1`), and `train` holds the single slot
   of the `training` pool.
 - Idempotent: a run whose key (commit + data + params + force flags) MLflow
@@ -29,6 +34,7 @@ connection `objectstore` and the variables `mlflow_tracking_uri`,
 from __future__ import annotations
 
 import logging
+import os
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -48,6 +54,8 @@ TRANSIENT = {
     "max_retry_delay": timedelta(minutes=5),
 }
 NO_RETRY = {"retries": 0}
+SCHEDULE = os.environ.get("PIPELINE_SCHEDULE") or None
+DEFAULT_REF = os.environ.get("PIPELINE_GIT_REF") or "main"
 
 
 def on_failure(context) -> None:
@@ -82,12 +90,12 @@ def settings() -> pipeline.Settings:
 
 @dag(
     dag_id="log_anomaly_training",
-    schedule=None,
+    schedule=SCHEDULE,
     start_date=datetime(2026, 12, 1),
     catchup=False,
     max_active_runs=1,
     params={
-        "git_ref": Param("main", type="string", description="branch, tag or commit to train"),
+        "git_ref": Param(DEFAULT_REF, type="string", description="branch, tag or commit to train"),
         "force_train": Param(
             False, type="boolean", description="run the train stage even if DVC says it's current"
         ),
