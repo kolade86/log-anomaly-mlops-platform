@@ -55,7 +55,7 @@ The model is deliberately simple (Isolation Forest). The achievement is the plat
 
 **Who builds what:**
 - **Terraform** builds the AWS layer (VPC, EKS, RDS, S3, ECR, IAM, Pod Identity, Secrets Manager) and installs **only Argo CD**.
-- **Argo CD** installs everything else from Git (app-of-apps), including the AWS Load Balancer Controller that routes canary traffic. Terraform and Argo CD never manage the same thing.
+- **Argo CD** installs everything else from Git (app-of-apps). Terraform and Argo CD never manage the same thing.
 
 **Training and inference are kept apart:**
 - **Two node groups.** Training nodes are tainted, so only training pods land there.
@@ -82,8 +82,7 @@ New DVC data version (or schedule)
        (refuses unless vN passed the gates); you commit, push and open the PR
   → You merge the PR (the reviewable human gate)
   → Argo CD syncs → the api Rollout starts a canary
-       split by replica count (kind, and EKS by default);
-       optional on EKS (stage 16): ALB weights (AWS Load Balancer Controller)
+       split by replica count (kind and EKS: no load balancer)
        25% → analysis → 50% → analysis → 100%   (about 8.5 minutes on kind)
        analysis, canary pods vs limits and vs stable (Prometheus):
          5xx rate < 1%, p95 /detect latency < 250 ms (≤ 50 groups: the SLO),
@@ -154,14 +153,14 @@ New DVC data version (or schedule)
 | EC2: t2/t3/t3a/t4g, micro to medium only; **max 9 instances** | all nodes **t3.medium** (2 vCPU / 4 GB), On-Demand |
 | Spot: not supported | On-Demand node groups only |
 | PrivateLink: not supported | no interface VPC endpoints; public EKS API endpoint |
-| Route 53 domains: not supported | no custom domain or HTTPS certificate; UIs through the ALB address or port-forwarding |
+| Route 53 domains: not supported | no custom domain or HTTPS certificate; UIs through port-forwarding |
 | RDS: t3/t4g micro to medium, ≤ 50 GB | db.t3.micro or small, 20 GB |
 | EKS: standard-support versions only | pin a current standard version |
 | Not listed (to confirm with Support) | NAT gateway (fallback: nodes in public subnets with tight security groups); EBS CSI volumes |
 
 Proven live: EKS + managed node group + Pod Identity add-on + RDS (backups, password in Secrets Manager) came up together in **10 minutes**.
 
-**Memory budget (9 × t3.medium, about 3.3 GB usable each):** Airflow ≈ 3 GB, Argo CD + Rollouts ≈ 1.5 GB, Prometheus/Grafana/Alertmanager ≈ 2 GB, MLflow + ESO + ALB controller ≈ 1 GB, FastAPI ≈ 1.5 GB, training ≈ 2 GB. That's about **11 GB, or 5–6 nodes**, leaving 3 spare. It holds only if every pod has requests and limits, Airflow and Argo CD run lean, and **VPC CNI prefix delegation** is on (otherwise a t3.medium can run only about 17 pods).
+**Memory budget (9 × t3.medium, about 3.3 GB usable each):** Airflow ≈ 3 GB, Argo CD + Rollouts ≈ 1.5 GB, Prometheus/Grafana/Alertmanager ≈ 2 GB, MLflow + ESO ≈ 1 GB, FastAPI ≈ 1.5 GB, training ≈ 2 GB. That's about **11 GB, or 5–6 nodes**, leaving 3 spare. It holds only if every pod has requests and limits, Airflow and Argo CD run lean, and **VPC CNI prefix delegation** is on (otherwise a t3.medium can run only about 17 pods).
 
 **Backups are separate from rebuilds:** RDS automated backups and S3 versioning are turned on. Because the sandbox deletes the backups too, recovery is **tested within a session**: restore an RDS snapshot to a new instance, and restore an older S3 object version. The steps are documented as a recovery runbook, separate from the start-up sequence.
 
@@ -187,8 +186,7 @@ Proven live: EKS + managed node group + Pod Identity add-on + RDS (backups, pass
 | 13 | Live traffic: HDFS replay (quality) + Kubernetes log shipping (integration) | live quality metrics per version; cluster logs flowing on their own panels |
 | 14 | CT demo: publish the held-back slice as a new DVC version | the DAG retrains by itself; a new challenger is registered with that data version in its lineage |
 | 15 | Reliability: SLOs, load test, HPA, failure tests (pods, MLflow, the DB connection, a training spike against inference), backup restore | documented results for each scenario |
-| 16 | Optional: the canary's weights on an ALB on EKS (Terraform `enable_alb`: AWS Load Balancer Controller, its IAM role, the API's Ingress) | one good-model canary through the ALB (25 → 50 → 100, analysis passes, champion moved); `eks_down.sh` deletes the ALB first |
-| 17 | README + docs + dated evidence, in Project 1's style | a hiring manager gets it in two minutes |
+| 16 | README + docs + dated evidence, in Project 1's style | a hiring manager gets it in two minutes |
 
 ---
 
@@ -202,7 +200,7 @@ Proven live: EKS + managed node group + Pod Identity add-on + RDS (backups, pass
 | Orchestration | Airflow (Helm) |
 | Tracking and registry | MLflow (Helm) · PostgreSQL · S3 |
 | Serving | FastAPI · Docker · Kubernetes · HPA |
-| CI/CD | GitHub Actions · Trivy · Argo CD · Argo Rollouts · AWS Load Balancer Controller (canary weights) |
+| CI/CD | GitHub Actions · Trivy · Argo CD · Argo Rollouts |
 | Monitoring | Prometheus · Grafana · Alertmanager · Evidently |
 | Local | Docker Compose · kind / k3d |
 

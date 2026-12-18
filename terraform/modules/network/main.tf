@@ -40,7 +40,6 @@ resource "aws_subnet" "public" {
   map_public_ip_on_launch = true # the instance's own public IP, not an Elastic IP
   tags = {
     Name                                        = "${var.name}-public-${local.azs[count.index]}"
-    "kubernetes.io/role/elb"                    = "1" # for the load balancers of stage 12
     "kubernetes.io/cluster/${var.cluster_name}" = "shared"
   }
 }

@@ -13,7 +13,6 @@ facts: {}
 #   region:          us-east-1
 #   ecrRegistry:     <account-id>.dkr.ecr.<region>.amazonaws.com
 #   buckets:         {dvc, mlflow, capture, airflowLogs}
-#   alb:             {inboundCidrs} only with enable_alb (stage 16): the canary's ALB
 #   secretStore:     the ClusterSecretStore's name (platform-base, also from Terraform)
 #   secretsPrefix:   our secrets' name prefix in Secrets Manager (log-anomaly/)
 #   rdsMasterSecret: the RDS master user's secret (ARN, made by RDS), for db-setup
