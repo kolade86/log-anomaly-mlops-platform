@@ -10,18 +10,21 @@ The model is deliberately simple. The work is the platform around it
 
 - **Reproducible pipeline.** Data is versioned with DVC; Airflow runs the pipeline. A
   retrain gives an identical model ([stage 3](docs/results/2026-12-10-stage3-training/)).
-  On EKS the pipeline rebuilt v1 with the same held-out metrics as on the laptop. Its
-  reproducibility gate refused a run trained from uncommitted changes
-  ([stage 9](docs/results/2026-12-12-stage9-eks/)).
+  The same model was rebuilt identically in a second AWS account, from a different
+  commit: the same metrics, threshold and data hashes
+  ([stage 13](docs/results/2026-12-13-stage13-eks/)). The reproducibility gate refused
+  a run trained from uncommitted changes ([stage 9](docs/results/2026-12-12-stage9-eks/)).
 - **Quality gates and a registry.** A model is registered in MLflow only if it passes four
   gates: quality, champion, reproducibility, lineage. A person approves each release with
   a one-line pull request
   ([stage 4](docs/results/2026-12-10-stage4-gates-registry/),
   [runbook](docs/runbook-eks.md#release-a-new-model-on-eks-the-checklist)).
-- **Model release by canary.** Argo Rollouts moved v6 → v7 at 25% → 50% → 100%, with a
-  live analysis at each step. MLflow's `champion` alias then moved to v7 by itself. A
-  failed analysis aborted a canary, and `git revert` rolled back. The full releases had
-  0 failed requests ([stage 12, on kind](docs/results/2026-12-13-stage12-kind/)).
+- **Model release by canary.** On EKS, v2 was released from a one-line PR: Argo Rollouts
+  moved it 25% → 50% → 100%, with a live analysis at each step. Within 2 minutes the
+  reconciler set MLflow's `champion` alias to v2
+  ([stage 13](docs/results/2026-12-13-stage13-eks/)). On kind, a test forced an abort
+  with a 1 ms latency limit, and `git revert` rolled back
+  ([stage 12](docs/results/2026-12-13-stage12-kind/)).
 - **Continuous training.** New data was published; the scheduled pipeline retrained on its
   own; the quality gate rejected the model for too many false alarms (FPR 1.87% against
   a 1% limit) ([stage 14](docs/results/2026-12-19-stage14-ct/)).
@@ -35,9 +38,10 @@ The model is deliberately simple. The work is the platform around it
   250 ms SLO. The API scaled from 2 to 4 pods in under a minute and back after the load.
   The burn-rate alert stayed quiet
   ([stage 15, on kind](docs/results/2026-12-19-stage15-kind/), [SLOs](docs/slo.md)).
-- **Supply chain and security.** CI signs every image with Cosign (keyless) and attaches
-  its SBOM in ECR. No stored secrets: GitHub OIDC, EKS Pod Identity, Secrets Manager.
-  Terraform builds the AWS layer
+- **Supply chain and security.** The images workflow signs all 5 images with Cosign
+  (keyless) and attaches their SBOMs in ECR, in green runs
+  ([stage 13](docs/results/2026-12-13-stage13-eks/)). No stored secrets: GitHub OIDC,
+  EKS Pod Identity, Secrets Manager. Terraform builds the AWS layer
   ([trade-offs](docs/sandbox-tradeoffs.md#delivery),
   [verify an image](docs/runbook-eks.md#verify-an-images-signature-and-sbom),
   [design](docs/design.md)).
@@ -131,7 +135,6 @@ Prometheus · Grafana · Alertmanager · Evidently · Cosign · Syft · ORAS · 
 
 | Stage | What it proves | Evidence |
 |---|---|---|
-| 0 | The sandbox allows what the design needs | [2026-12-07-sandbox-probe](docs/results/2026-12-07-sandbox-probe/) |
 | 1 | Data versioned with DVC, split by time | [2026-12-10-stage1-data](docs/results/2026-12-10-stage1-data/) |
 | 2 | Frozen parser and features | [2026-12-10-stage2-parser-features](docs/results/2026-12-10-stage2-parser-features/) |
 | 3 | Training, held-out metrics, deterministic retrain | [2026-12-10-stage3-training](docs/results/2026-12-10-stage3-training/) |
@@ -142,6 +145,7 @@ Prometheus · Grafana · Alertmanager · Evidently · Cosign · Syft · ORAS · 
 | 8 | GitOps on kind, self-heal | [2026-12-11-stage8-kind-gitops](docs/results/2026-12-11-stage8-kind-gitops/) |
 | 9 | The platform on EKS: pipeline, self-heal, node drain, alerts by email | [2026-12-12-stage9-eks](docs/results/2026-12-12-stage9-eks/) |
 | 12 | Canary release, abort, rollback | [2026-12-13-stage12-kind](docs/results/2026-12-13-stage12-kind/) |
+| 13 | v2 released by canary on EKS; v1 identical in a second account; SBOM in ECR | [2026-12-13-stage13-eks](docs/results/2026-12-13-stage13-eks/) |
 | 14 | Continuous training and the gate rejecting a model | [2026-12-19-stage14-ct](docs/results/2026-12-19-stage14-ct/) |
 | 15 | SLOs, autoscaling, load test | [2026-12-19-stage15-kind](docs/results/2026-12-19-stage15-kind/) |
 
