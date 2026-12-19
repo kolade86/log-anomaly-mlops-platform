@@ -1,18 +1,23 @@
 {{- $v := .Values.api }}
 {{- $c := .Values.canary }}
+{{- $hpa := and $v.autoscaling.enabled $v.modelVersion }}
 # The API is an Argo Rollouts canary (stage 12): a new revision (api.modelVersion, or the
 # image) starts at 25% of the traffic, is analysed against the stable pods
 # (AnalysisTemplate api-canary), then 50%, analysed again, then 100%. A failed analysis aborts:
 # traffic goes back to the stable pods. Inconclusive (too little traffic) pauses.
 # The split is by replica count (25% of `replicas`, rounded up, are canary pods): no
 # load balancer, so no traffic weights.
+# With autoscaling, the HorizontalPodAutoscaler below owns the replica count, so the Rollout
+# leaves `replicas` out (Argo CD would otherwise reset what the HPA set).
 apiVersion: argoproj.io/v1alpha1
 kind: Rollout
 metadata:
   name: api
   labels: {app.kubernetes.io/name: api, app.kubernetes.io/part-of: log-anomaly}
 spec:
+  {{- if not $hpa }}
   replicas: {{ if $v.modelVersion }}{{ $v.replicas }}{{ else }}0{{ end }}
+  {{- end }}
   revisionHistoryLimit: 3
   # a canary that never gets ready (its model doesn't load) aborts after this
   progressDeadlineSeconds: {{ $c.progressDeadlineSeconds }}
@@ -89,6 +94,31 @@ spec:
       volumes:
         - name: tmp  # HOME and the model download; nothing else is writable
           emptyDir: {sizeLimit: 512Mi}
+{{- if $hpa }}
+---
+# CPU-based autoscaling of the Rollout (its scale subresource), between min and max pods.
+# During a canary the Rollout splits whatever count the HPA sets by the step's weight
+# (canary pods = weight x replicas, rounded up), so the HPA and the canary don't fight.
+# CPU utilization is measured against the pods' CPU request (metrics-server: kind's
+# add-on, EKS's managed add-on).
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: api
+  labels: {app.kubernetes.io/name: api, app.kubernetes.io/part-of: log-anomaly}
+spec:
+  scaleTargetRef:
+    apiVersion: argoproj.io/v1alpha1
+    kind: Rollout
+    name: api
+  minReplicas: {{ $v.autoscaling.minReplicas }}
+  maxReplicas: {{ $v.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: {{ $v.autoscaling.targetCPUUtilization }}}
+{{- end }}
 ---
 {{ include "log-anomaly.serviceAccount" (dict "name" "api") }}
 ---

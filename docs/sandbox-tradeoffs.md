@@ -36,7 +36,7 @@ what production would do. Terraform's `validation` blocks enforce the limits, an
 | Topic | What we do | Why | Production |
 |---|---|---|---|
 | RDS size | `db.t3.micro`, 20 GB gp3, single-AZ | Micro to medium, 50 GB at most, no provisioned IOPS | A larger class, Multi-AZ, storage autoscaling, Performance Insights |
-| RDS backups and deletion | 1-day backups, no final snapshot, no deletion protection | The account is destroyed every session; nothing to keep ("rebuild, not restore") | 7–35 days of backups, a final snapshot, deletion protection, cross-region copies |
+| RDS backups and deletion | Backups are RDS automated backups (1 day in the sandbox); no final snapshot, no deletion protection | The account is destroyed every session; nothing to keep ("rebuild, not restore") | 7–35 days of backups, a final snapshot, deletion protection, cross-region copies; a tested restore (a regular restore drill) is the production next step |
 | Buckets and repositories | `force_destroy` on the S3 buckets, `force_delete` on ECR; noncurrent versions expire after 1 day | Tear-down must leave nothing | No force-destroy; longer version retention; replication for the model artifacts |
 | Encryption keys | AWS-managed keys (SSE-S3, ECR AES256, RDS and Secrets Manager default keys) | Fewer moving parts in a short-lived account | Customer-managed KMS keys with key policies per data class |
 | Secrets recovery | Secrets deleted with **no recovery window** | A new apply in the same account reuses the names at once | A 7–30 day recovery window |

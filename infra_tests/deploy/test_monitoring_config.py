@@ -78,7 +78,8 @@ def test_every_alert_has_severity_summary_and_description():
         alerts += [r for r in group["rules"] if "alert" in r]
     names = {a["alert"] for a in alerts}
     assert names == {
-        "ApiDown", "ApiNotReady", "HighErrorRate", "LatencySLOBreach", "UnknownLineRateHigh",
+        "ApiDown", "ApiNotReady", "HighErrorRate", "ApiErrorBudgetBurn", "LatencySLOBreach",
+        "UnknownLineRateHigh",
         "FeatureDriftDetected", "LiveQualityDegraded", "CaptureFailing", "MonitorStale",
     }  # fmt: skip
     for a in alerts:

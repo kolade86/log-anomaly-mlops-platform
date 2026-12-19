@@ -42,6 +42,27 @@ groups:
             More than 5% of /detect requests answered with a 5xx over 5 minutes, for model
             version {{ $labels.model_version }}. That uses up the availability SLO (docs/slo.md).
 
+      # The availability SLO's multi-window burn-rate alert (fast burn): the error rate is
+      # over 14.4x the budget (14.4 x 0.5% = 7.2%) both over 1 hour (it's sustained) and over
+      # 5 minutes (it's still happening, so the alert clears soon after the errors stop).
+      # A short spike doesn't move the 1-hour window enough to fire.
+      - alert: ApiErrorBudgetBurn
+        expr: >
+          service:log_anomaly_detect_errors:ratio_rate1h
+            > scalar(threshold:error_budget_fast_burn) * (1 - scalar(threshold:availability_slo))
+          and
+          service:log_anomaly_detect_errors:ratio_rate5m
+            > scalar(threshold:error_budget_fast_burn) * (1 - scalar(threshold:availability_slo))
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "/detect is burning its error budget fast ({{ $value | humanizePercentage }} errors over 1 h)"
+          description: >-
+            Over 1 hour and over the last 5 minutes, more than 7.2% of /detect requests
+            failed with a 5xx: 14.4 times the rate the availability SLO (99.5% over 30 days)
+            allows. At this rate the 30-day error budget is gone in about 2 days.
+
       - alert: LatencySLOBreach
         expr: >
           log_anomaly:detect_latency_seconds_le50:p95_5m
