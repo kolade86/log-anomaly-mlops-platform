@@ -3,7 +3,9 @@
 **Result:** under load from inside the cluster, the API's HPA scaled from 2 to 4 pods in
 under a minute and back to 2 about 5 minutes after the load. There were 0 failed
 requests, p95 stayed under the 250 ms SLO, and the burn-rate alert stayed inactive.
-**One finding:** the monitor (not the API) ran out of memory under this load.
+**One finding,** since fixed: the monitor (not the API) ran out of memory under this load.
+With its window capped at 50,000 records, a second run of the same load kept it up, with
+drift and live quality computed (see "Rerun with the monitor's window capped").
 
 **Setup:**
 - **Cluster:** kind (`scripts/kind_up.sh`, `TARGET_REVISION=feat/stage15-reliability`),
@@ -58,14 +60,53 @@ manifest has no `replicas`, so the HPA and Argo CD never fight over it: Argo CD 
 Checked here: the rendered chart (infra tests) and a live run with no canary in
 progress. A canary under load wasn't run in this proof.
 
-## Finding: the monitor runs out of memory under this load
+## Finding: the monitor ran out of memory under this load
 
-The monitor's pod (limit 1 GiB) was OOMKilled from about 01:16, and it was still in
-CrashLoopBackOff at 01:24:
-- **Cause:** its 15-minute window held the captured predictions for about 360,000
+In the first run, the monitor's pod (limit 1 GiB) was OOMKilled from about 01:16, and it
+was still in CrashLoopBackOff at 01:24:
+- **Cause:** its 15-minute window held the captured predictions for about 364,000
   blocks, far more than the replay traffic it's sized for.
 - **Not affected:** the API and its SLOs.
-- **Affected:** drift and live-quality numbers for that window. `MonitorStale` covers
-  a monitor that stops completing cycles.
-- **Next:** cap the monitor's window by record count (or sample it), or size its
-  memory for the API's peak throughput.
+- **Affected:** drift and live-quality numbers for that window.
+
+**Measured** in the monitor image, one cycle over those 364,000 records:
+
+| `MAX_WINDOW_RECORDS` | Peak after loading the window | Peak after the cycle | 1 GiB limit |
+|---|---|---|---|
+| 500,000 (the default, uncapped here) | 571 MB | 1,487 MB | OOMKilled (exit 137) |
+| 50,000 | 568 MB | 646 MB | fits |
+| 20,000 | 568 MB | 603 MB | fits |
+
+**The fix:** `monitor.maxWindowRecords: 50000` in the chart's values, for kind and EKS
+(`MAX_WINDOW_RECORDS`). It's the existing setting, which keeps the newest records. A
+normal 15-minute window fits whole: the canary's replay, 2 requests a second of 25
+blocks, is about 45,000 groups. A smaller cap saves little, because loading dominates.
+
+**What the cap doesn't bound:** the cap applies after the window is loaded. The loader
+caches every capture object in each hour the window touches, about 570 MB at this load,
+so its memory still grows with traffic. Two things follow:
+- A window that crosses an hour boundary loads both hours in full.
+- Much more traffic than this load would need the loader itself capped (read only the
+  window's newest objects), or more memory.
+
+## Rerun with the monitor's window capped (02:16:01 to 02:22:08 UTC)
+
+The same 3 copies for 6 minutes, on a fresh kind cluster with `MAX_WINDOW_RECORDS=50000`.
+The run started after the hour boundary, so the monitor's window touched only this run's
+hour.
+
+| | First run | Rerun (capped) |
+|---|---|---|
+| Requests, failed | 7,200, 0 failed | 7,200, 0 failed |
+| p95 server, max | 183 ms | 185 ms |
+| p95 client, per replay run | 111–216 ms | 138–207 ms |
+| 5xx rate, max | 0 | 0 |
+| `ApiErrorBudgetBurn`, `HighErrorRate`, `LatencySLOBreach` | never pending or firing | never pending or firing |
+| Scale-up (load start to 4 pods ready) | 53 s | under 53 s (4 ready by 02:16:54) |
+| Scale-down (load end to 2 pods) | 5 min 17 s | about 5 min 26 s (02:27:34) |
+| Monitor | OOMKilled from ~01:16 | **up, 0 restarts**, peak 783 MiB of 1 GiB |
+| Drift, live quality | lost while it crashed | computed on 50,000 records every cycle (drift share 0.13, live F1 0.573–0.583), 0 cycle errors; `MonitorStale` never pending |
+
+The monitor's 783 MiB in the pod is above the one-cycle measurement (646 MB): the
+long-running process keeps its cache and doesn't give memory back between cycles. That
+still leaves about 240 MiB of headroom at this load.
