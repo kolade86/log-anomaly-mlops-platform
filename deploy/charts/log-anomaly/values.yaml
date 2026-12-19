@@ -36,6 +36,14 @@ api:
     requests: {cpu: 250m, memory: 384Mi}
     limits: {cpu: "1", memory: 768Mi}
   preStopSeconds: 5  # serve on while the endpoints drop the pod (templates/api.yaml)
+  # A HorizontalPodAutoscaler on the Rollout (templates/api.yaml): it owns the replica
+  # count, and `replicas` above is used only with it off. Kubernetes' default behaviour:
+  # scale up at once, scale down after 5 minutes of lower load.
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 4
+    targetCPUUtilization: 70  # % of the CPU request (250m)
 
 # The API's canary (Argo Rollouts; templates/api.yaml and api-analysis.yaml). About 10
 # minutes in all: 25% (start ~1 min, analysis 4 min), 50% (~1 min, 4 min), then 100%.
@@ -73,6 +81,12 @@ monitor:
   image: log-anomaly/monitor
   interval: 60
   window: 900
+  # Drift and live quality use at most this many of the window's newest records (kind and
+  # EKS). A normal 15-minute window (the canary's replay: ~45,000 groups) fits whole; the
+  # stage 15 load test (~364,000 in 15 minutes) peaked at 1,487 MB uncapped (OOMKilled
+  # at the 1 Gi limit) and 646 MB with this cap. Loading the window still holds every
+  # record (~570 MB at that load): the cap bounds the computation, not the download.
+  maxWindowRecords: 50000
   # blocks.csv, the labels ("ground truth that arrives later"), read from the DVC remote
   # by its hash (dvc.lock: data/splits/blocks.csv)
   labelsDvcMd5: e3f954a856ae5b8dd5054ae1f4989ea1

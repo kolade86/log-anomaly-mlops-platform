@@ -283,6 +283,31 @@ Alertmanager needs no secret either: it signs its SNS calls as its pod's role (P
 Identity gives `monitoring/kube-prometheus-stack-alertmanager` the app role, which may
 `sns:Publish` on the alerts topic only).
 
+## Reliability (stage 15)
+
+**The SLOs** (`docs/slo.md`): availability, 99.5% of `/detect` requests succeed over
+30 days; latency, p95 under 250 ms for requests of at most 50 groups.
+
+**The alert:** `ApiErrorBudgetBurn` fires when the error rate is over 7.2% (14.4x the
+0.5% budget) both over 1 hour and over 5 minutes. A short spike doesn't fire it;
+`HighErrorRate` (5% for 5 minutes) still catches that. In Prometheus:
+`ALERTS{alertname="ApiErrorBudgetBurn"}`, and the two windows'
+`service:log_anomaly_detect_errors:ratio_rate1h` and `..._rate5m`.
+
+**The HPA:** the API Rollout scales on CPU between **2 and 4 pods** (70% of the
+250m request). The HPA sets the count and the Rollout leaves `replicas` out of Git.
+During a canary the Rollout splits the HPA's count by the step's weight.
+`kubectl get hpa api -n log-anomaly` shows the current and target CPU and the pod
+count, and `kubectl describe hpa api -n log-anomaly` shows its scaling events.
+Scale-up is immediate; scale-down waits 5 minutes of lower load (the default).
+A new Rollout starts at 1 pod until the HPA brings it to 2 (about a minute, before any
+traffic); changing a running cluster to the HPA briefly drops it to 1 pod.
+
+**How to read them under load:** p95 is `log_anomaly:detect_latency_seconds_le50:p95_5m`
+(under 0.25), the error rate is `service:log_anomaly_detect_errors:ratio_rate5m`
+(0 in a healthy run), and the burn-rate alert stays inactive. The kind proof:
+`docs/results/2026-12-19-stage15-kind/`.
+
 ## When a step fails
 
 Fix the cause (a small PR to main if it's in the repo), then re-run the same step: every

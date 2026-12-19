@@ -28,6 +28,7 @@ spec:
           env:
             - {name: MONITOR_INTERVAL, value: {{ $v.interval | quote }}}
             - {name: MONITOR_WINDOW, value: {{ $v.window | quote }}}
+            - {name: MAX_WINDOW_RECORDS, value: {{ $v.maxWindowRecords | quote }}}
             {{- with .Values.s3EndpointUrl }}
             - {name: S3_ENDPOINT_URL, value: {{ . | quote }}}
             {{- end }}

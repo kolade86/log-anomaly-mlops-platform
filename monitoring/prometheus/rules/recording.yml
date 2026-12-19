@@ -31,6 +31,19 @@ groups:
             * on (job, instance) group_left (model_version) log_anomaly:model_version:info
           )
 
+      # the error rate of the whole service (every version: the availability SLO is the
+      # service's), over the burn-rate alert's two windows; 0 while there's no 5xx
+      - record: service:log_anomaly_detect_errors:ratio_rate5m
+        expr: >
+          (sum(rate(log_anomaly_http_requests_total{route="/detect", status=~"5.."}[5m]))
+            or 0 * sum(rate(log_anomaly_http_requests_total{route="/detect"}[5m])))
+          / sum(rate(log_anomaly_http_requests_total{route="/detect"}[5m]))
+      - record: service:log_anomaly_detect_errors:ratio_rate1h
+        expr: >
+          (sum(rate(log_anomaly_http_requests_total{route="/detect", status=~"5.."}[1h]))
+            or 0 * sum(rate(log_anomaly_http_requests_total{route="/detect"}[1h])))
+          / sum(rate(log_anomaly_http_requests_total{route="/detect"}[1h]))
+
       # requests per second on /detect, by version
       - record: log_anomaly:detect_requests:rate5m
         expr: >

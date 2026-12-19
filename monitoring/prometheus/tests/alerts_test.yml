@@ -177,3 +177,56 @@ tests:
         exp_samples:
           - labels: 'log_anomaly:anomaly_rate:ratio_rate5m{model_version="6", source="hdfs_replay"}'
             value: 0.02
+
+  # ApiErrorBudgetBurn: half the /detect requests fail (50% > 7.2% over 1 h and 5 min):
+  # fires once both windows are over the limit for 2 minutes
+  - interval: 15s
+    input_series:
+      - series: 'log_anomaly_http_requests_total{route="/detect", status="200", job="api", instance="10.0.0.1:8000"}'
+        values: '0+30x80'
+      - series: 'log_anomaly_http_requests_total{route="/detect", status="500", job="api", instance="10.0.0.1:8000"}'
+        values: '0+30x80'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: ApiErrorBudgetBurn
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: ApiErrorBudgetBurn
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "/detect is burning its error budget fast (50% errors over 1 h)"
+              description: >-
+                Over 1 hour and over the last 5 minutes, more than 7.2% of /detect requests
+                failed with a 5xx: 14.4 times the rate the availability SLO (99.5% over 30
+                days) allows. At this rate the 30-day error budget is gone in about 2 days.
+
+  # ApiErrorBudgetBurn stays quiet on normal traffic: 0.1% errors for 90 minutes (within
+  # the 0.5% budget), on two pods
+  - interval: 1m
+    input_series:
+      - series: 'log_anomaly_http_requests_total{route="/detect", status="200", job="api", instance="10.0.0.1:8000"}'
+        values: '0+999x90'
+      - series: 'log_anomaly_http_requests_total{route="/detect", status="500", job="api", instance="10.0.0.1:8000"}'
+        values: '0+1x90'
+      - series: 'log_anomaly_http_requests_total{route="/detect", status="200", job="api", instance="10.0.0.2:8000"}'
+        values: '0+1000x90'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: ApiErrorBudgetBurn
+        exp_alerts: []
+
+  # ApiErrorBudgetBurn stays quiet on a short spike: an hour of clean traffic, then 4
+  # minutes of only 5xx. The 5-minute window is over the limit, the 1-hour one isn't
+  # (4 of 64 minutes: about 6%)
+  - interval: 1m
+    input_series:
+      - series: 'log_anomaly_http_requests_total{route="/detect", status="200", job="api", instance="10.0.0.1:8000"}'
+        values: '0+600x60 36000x4'
+      - series: 'log_anomaly_http_requests_total{route="/detect", status="500", job="api", instance="10.0.0.1:8000"}'
+        values: '0x60 600+600x4'
+    alert_rule_test:
+      - eval_time: 64m
+        alertname: ApiErrorBudgetBurn
+        exp_alerts: []

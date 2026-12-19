@@ -1,15 +1,14 @@
 # Service level objectives: the inference API
 
 Two SLOs for `POST /detect`, measured by Prometheus from the API's own metrics.
-They're written down now (stage 7, local) so later stages can build on them:
-error budgets and burn-rate alerts (stage 15), and the canary analysis
-(stage 12). All PromQL below runs as-is against the local Prometheus
+They were written down in stage 7 (local); the canary analysis (stage 12) and
+the error-budget burn-rate alert (stage 15) build on them. All PromQL below runs as-is against the local Prometheus
 (http://127.0.0.1:9090). The thresholds the alerts use are in
 `monitoring/prometheus/rules/thresholds.yml`.
 
 | SLO | Objective | Window | Alert today |
 |---|---|---|---|
-| Availability | **99.5%** of `/detect` requests don't fail with a 5xx | 30 days | `HighErrorRate`: over 5% 5xx for 5 min |
+| Availability | **99.5%** of `/detect` requests succeed (no 5xx) | 30 days | `ApiErrorBudgetBurn`: fast burn over 1 h and 5 min; `HighErrorRate`: over 5% 5xx for 5 min |
 | Latency | **p95 under 250 ms** for requests of **50 groups or fewer** | 30 days | `LatencySLOBreach`: p95 over 250 ms for 5 min |
 
 ## Availability
@@ -33,6 +32,14 @@ The short-window error rate, per model version, is the recording rule
 `log_anomaly:detect_errors:ratio_rate5m` (`monitoring/prometheus/rules/recording.yml`).
 
 **Error budget:** 0.5% of requests, about 3.6 hours of total outage in 30 days.
+
+**Burn-rate alert:** `ApiErrorBudgetBurn` (critical) fires when the service's error
+rate is over **14.4 times the budget** (14.4 x 0.5% = 7.2%) both over **1 hour** and
+over **5 minutes**, for 2 minutes. At that rate the 30-day budget lasts about 2
+days. The 1-hour window ignores short spikes; the 5-minute window makes the alert
+clear soon after the errors stop. It reads the recording rules
+`service:log_anomaly_detect_errors:ratio_rate1h` and `..._rate5m` (every model
+version together), and its constants are in `thresholds.yml`.
 
 **Not covered by the counter:** an API that is down records no requests at
 all. `ApiDown` (`up == 0` for 1 minute) covers that case. From stage 8 on, the

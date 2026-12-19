@@ -41,7 +41,7 @@ def test_the_api_is_a_rollout_with_analysis_between_the_steps(env):
     docs = render(env)
     assert ("Deployment", "api") not in docs
     ro = docs[("Rollout", "api")]["spec"]
-    assert ro["replicas"] == 2
+    assert "replicas" not in ro  # the HPA owns the count (test_the_api_autoscales_...)
     assert ro["progressDeadlineAbort"] is True
     canary = ro["strategy"]["canary"]
     assert (canary["stableService"], canary["canaryService"]) == ("api-stable", "api-canary")
@@ -140,3 +140,33 @@ def test_the_reconciler_runs_every_2_minutes_without_kubernetes_access(env):
     assert env_vars["STABLE_URL"] == "http://api-stable:8000"
     assert env_vars["CANARY_URL"] == "http://api-canary:8000"
     assert "MLFLOW_TRACKING_URI" in env_vars
+
+
+@pytest.mark.parametrize("env", ["kind", "eks"])
+def test_the_api_autoscales_on_cpu_between_2_and_4_pods(env):
+    hpa = render(env)[("HorizontalPodAutoscaler", "api")]["spec"]
+    assert hpa["scaleTargetRef"] == {"apiVersion": "argoproj.io/v1alpha1", "kind": "Rollout",
+                                     "name": "api"}  # fmt: skip
+    assert (hpa["minReplicas"], hpa["maxReplicas"]) == (2, 4)
+    assert hpa["metrics"] == [{"type": "Resource", "resource": {
+        "name": "cpu", "target": {"type": "Utilization", "averageUtilization": 70}}}]  # fmt: skip
+
+
+def test_without_autoscaling_or_a_model_the_rollout_sets_its_own_replicas():
+    off = helm("kind", "--set", "api.autoscaling.enabled=false")
+    assert off.returncode == 0, off.stderr
+    docs = [d for d in yaml.safe_load_all(off.stdout) if isinstance(d, dict)]
+    assert not [d for d in docs if d["kind"] == "HorizontalPodAutoscaler"]
+    assert next(d for d in docs if d["kind"] == "Rollout")["spec"]["replicas"] == 2
+    # no model pinned (a new account): no pods, and no HPA to scale them back up
+    none = helm("kind", "--set", "api.modelVersion=")
+    docs = [d for d in yaml.safe_load_all(none.stdout) if isinstance(d, dict)]
+    assert not [d for d in docs if d["kind"] == "HorizontalPodAutoscaler"]
+    assert next(d for d in docs if d["kind"] == "Rollout")["spec"]["replicas"] == 0
+
+
+@pytest.mark.parametrize("env", ["kind", "eks"])
+def test_the_monitor_caps_its_window_records(env):
+    monitor = render(env)[("Deployment", "monitor")]["spec"]["template"]["spec"]
+    env_vars = {e["name"]: e.get("value") for e in monitor["containers"][0]["env"]}
+    assert env_vars["MAX_WINDOW_RECORDS"] == "50000"  # under the 1Gi limit at stage 15's load

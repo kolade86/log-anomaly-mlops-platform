@@ -345,12 +345,20 @@ def rendered_pods(env: str) -> list[Pod]:
             pods.append(pod)
     for app, docs in render_apps(env):
         reloader = reloader_resources(docs)
+        # a workload an HPA scales counts at the HPA's maximum
+        hpa_max = {
+            (d["spec"]["scaleTargetRef"]["kind"], d["spec"]["scaleTargetRef"]["name"]):
+                d["spec"]["maxReplicas"]
+            for d in docs
+            if d.get("kind") == "HorizontalPodAutoscaler"
+        }  # fmt: skip
         for d in docs:
             kind, meta = d.get("kind"), d.get("metadata", {})
             name = f"{meta.get('namespace') or app}/{meta.get('name')}"
             if kind in ("Deployment", "StatefulSet", "DaemonSet", "Job", "Rollout"):
                 spec = d["spec"]["template"]["spec"]
                 replicas = 1 if kind in ("DaemonSet", "Job") else d["spec"].get("replicas", 1)
+                replicas = hpa_max.get((kind, meta.get("name")), replicas)
                 if kind == "Rollout":
                     # at its peak (an upper bound): the canary at full size before the
                     # stable pods go, so twice its replicas

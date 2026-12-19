@@ -11,6 +11,14 @@ groups:
       # HighErrorRate: share of /detect requests answered 5xx, over 5 min
       - record: threshold:detect_error_ratio
         expr: vector(0.05)
+      # ApiErrorBudgetBurn: the availability SLO (docs/slo.md), so the error budget is
+      # 1 - this = 0.5% of /detect requests over 30 days
+      - record: threshold:availability_slo
+        expr: vector(0.995)
+      # ApiErrorBudgetBurn: the fast-burn rate, over 1 h and over 5 min. 14.4x spends
+      # 2% of the 30-day budget in 1 hour (all of it in about 2 days)
+      - record: threshold:error_budget_fast_burn
+        expr: vector(14.4)
       # LatencySLOBreach: p95 /detect latency (requests of <= 50 groups), over 5 min;
       # the SLO in docs/slo.md
       - record: threshold:detect_latency_p95_seconds

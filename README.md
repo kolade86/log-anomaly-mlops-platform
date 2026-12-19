@@ -26,7 +26,7 @@ rollback, and monitoring against SLOs.
 | 12 | Model CD: promotion PR, Argo Rollouts canary, rollback | done on kind ([results](docs/results/2026-12-13-stage12-kind/README.md)); on EKS the canary splits by replica count (no load balancer) |
 | 13 | Live traffic: HDFS replay + Kubernetes log shipping | planned |
 | 14 | Continuous training demo | planned |
-| 15 | Reliability: SLOs, load test, HPA, failure tests, backup restore | planned |
+| 15 | Reliability: SLOs, burn-rate alert, HPA, load test | done on kind ([evidence](docs/results/2026-12-19-stage15-kind/README.md)); a tested backup restore is a production next step |
 | 16 | README, docs and dated evidence | planned |
 
 ## Planned stack
