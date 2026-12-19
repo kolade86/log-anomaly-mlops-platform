@@ -80,7 +80,7 @@ else
   kind create cluster --config .kind/cluster.yaml --wait 180s
 fi
 kubectl config use-context "kind-$CLUSTER" >/dev/null
-kubectl get nodes -L pool \
+kubectl get nodes \
   -o custom-columns='NODE:.metadata.name,POOL:.metadata.labels.pool,MEMORY:.status.allocatable.memory,CPU:.status.allocatable.cpu'
 
 step "our images"

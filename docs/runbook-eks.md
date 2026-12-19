@@ -300,6 +300,8 @@ During a canary the Rollout splits the HPA's count by the step's weight.
 `kubectl get hpa api -n log-anomaly` shows the current and target CPU and the pod
 count, and `kubectl describe hpa api -n log-anomaly` shows its scaling events.
 Scale-up is immediate; scale-down waits 5 minutes of lower load (the default).
+A new Rollout starts at 1 pod until the HPA brings it to 2 (about a minute, before any
+traffic); changing a running cluster to the HPA briefly drops it to 1 pod.
 
 **How to read them under load:** p95 is `log_anomaly:detect_latency_seconds_le50:p95_5m`
 (under 0.25), the error rate is `service:log_anomaly_detect_errors:ratio_rate5m`
