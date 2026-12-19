@@ -81,6 +81,12 @@ monitor:
   image: log-anomaly/monitor
   interval: 60
   window: 900
+  # Drift and live quality use at most this many of the window's newest records (kind and
+  # EKS). A normal 15-minute window (the canary's replay: ~45,000 groups) fits whole; the
+  # stage 15 load test (~364,000 in 15 minutes) peaked at 1,487 MB uncapped (OOMKilled
+  # at the 1 Gi limit) and 646 MB with this cap. Loading the window still holds every
+  # record (~570 MB at that load): the cap bounds the computation, not the download.
+  maxWindowRecords: 50000
   # blocks.csv, the labels ("ground truth that arrives later"), read from the DVC remote
   # by its hash (dvc.lock: data/splits/blocks.csv)
   labelsDvcMd5: e3f954a856ae5b8dd5054ae1f4989ea1

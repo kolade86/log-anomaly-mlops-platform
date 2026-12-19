@@ -163,3 +163,10 @@ def test_without_autoscaling_or_a_model_the_rollout_sets_its_own_replicas():
     docs = [d for d in yaml.safe_load_all(none.stdout) if isinstance(d, dict)]
     assert not [d for d in docs if d["kind"] == "HorizontalPodAutoscaler"]
     assert next(d for d in docs if d["kind"] == "Rollout")["spec"]["replicas"] == 0
+
+
+@pytest.mark.parametrize("env", ["kind", "eks"])
+def test_the_monitor_caps_its_window_records(env):
+    monitor = render(env)[("Deployment", "monitor")]["spec"]["template"]["spec"]
+    env_vars = {e["name"]: e.get("value") for e in monitor["containers"][0]["env"]}
+    assert env_vars["MAX_WINDOW_RECORDS"] == "50000"  # under the 1Gi limit at stage 15's load
