@@ -76,10 +76,11 @@ def project(tmp_path, fitted_parser):
         "stages": {
             "parse": {"outs": [{"path": "artifacts/parser", "md5": "p" * 32 + ".dir"}]},
             "features": {
+                "deps": [{"path": "data/ct", "md5": "c" * 32 + ".dir"}],
                 "outs": [
                     {"path": "data/features/train.parquet", "md5": "a" * 32},
                     {"path": "data/features/heldout.parquet", "md5": "b" * 32},
-                ]
+                ],
             },
         }
     }

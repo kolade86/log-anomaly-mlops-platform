@@ -103,11 +103,17 @@ class Settings:
 
 
 def pipeline_key(
-    git_sha: str, raw_dvc: bytes, params: bytes, force_train: bool, force_all: bool = False
+    git_sha: str,
+    raw_dvc: bytes,
+    params: bytes,
+    force_train: bool,
+    force_all: bool = False,
+    ct_dvc: bytes | None = None,
 ) -> str:
     """The idempotency key: one per commit, data version, parameters and force flags.
 
-    force_all only adds to the key when set, so earlier keys stay what they were.
+    force_all and ct_dvc (data/ct.dvc, the published CT slice) only add to the key
+    when given, so earlier keys stay what they were.
     """
     h = hashlib.sha256()
     parts = [
@@ -118,6 +124,8 @@ def pipeline_key(
     ]
     if force_all:
         parts.append(b"force_all=1")
+    if ct_dvc is not None:
+        parts.append(b"ct=" + hashlib.sha256(ct_dvc).hexdigest().encode())
     for part in parts:
         h.update(part + b"\0")
     return h.hexdigest()[:16]
@@ -137,10 +145,13 @@ def forced_by(stage: str, force_train: bool, force_all: bool) -> str | None:
     return None
 
 
-def data_version(raw_dvc: bytes) -> str:
-    """The raw data's DVC hash (from data/raw.dvc), shortened, for the summary."""
-    outs = yaml.safe_load(raw_dvc)["outs"]
-    return outs[0]["md5"][:8]
+def data_version(raw_dvc: bytes, ct_dvc: bytes | None = None) -> str:
+    """The data's DVC hashes, shortened, for the summary: data/raw.dvc's, then
+    data/ct.dvc's (the published CT slice) after a "+" when the commit has one."""
+    version = yaml.safe_load(raw_dvc)["outs"][0]["md5"][:8]
+    if ct_dvc is not None:
+        version += "+" + yaml.safe_load(ct_dvc)["outs"][0]["md5"][:8]
+    return version
 
 
 def stage_data_deps(dvc_yaml: dict, stage: str, dvc_files: set[str]) -> list[str]:
@@ -407,13 +418,15 @@ def resolve_ref(
     """Clone the ref, pin it to a commit SHA, and compute the idempotency key."""
     with workspace(settings, git_ref, "resolve") as ws:
         raw_dvc, params = ws.read("data/raw.dvc"), ws.read("params.yaml")
+        ct_path = ws.root / "data" / "ct.dvc"  # older commits have none
+        ct_dvc = ct_path.read_bytes() if ct_path.is_file() else None
         return {
             "git_ref": git_ref,
             "git_sha": ws.sha,
             "force_train": force_train,
             "force_all": force_all,
-            "key": pipeline_key(ws.sha, raw_dvc, params, force_train, force_all),
-            "data_version": data_version(raw_dvc),
+            "key": pipeline_key(ws.sha, raw_dvc, params, force_train, force_all, ct_dvc),
+            "data_version": data_version(raw_dvc, ct_dvc),
             "lock": ws.lock(),
         }
 

@@ -64,6 +64,19 @@ def test_data_version_is_the_raw_data_hash():
     assert pipeline.data_version(raw) == md5[:8]
 
 
+def test_the_published_ct_slice_changes_the_key_and_the_data_version():
+    raw, ct = (ROOT / "data" / "raw.dvc").read_bytes(), (ROOT / "data" / "ct.dvc").read_bytes()
+    ct_md5 = yaml.safe_load(ct)["outs"][0]["md5"]
+    assert pipeline.data_version(raw, ct) == pipeline.data_version(raw) + "+" + ct_md5[:8]
+    published = ct.replace(ct_md5.encode(), b"f" * 32 + b".dir")
+    keys = {
+        pipeline_key(SHA, raw, b"p", False),  # a commit without data/ct.dvc: as before
+        pipeline_key(SHA, raw, b"p", False, ct_dvc=ct),
+        pipeline_key(SHA, raw, b"p", False, ct_dvc=published),
+    }
+    assert len(keys) == 3
+
+
 # which data each stage pulls (from the real dvc.yaml)
 
 
@@ -78,7 +91,7 @@ def test_data_version_is_the_raw_data_hash():
                 "artifacts/parser",
                 "data/splits/train.log",
                 "data/splits/heldout.log",
-                "data/splits/ct.log",
+                "data/ct",
                 "data/splits/blocks.csv",
                 "data/splits/summary.json",
             ],
@@ -88,6 +101,7 @@ def test_data_version_is_the_raw_data_hash():
             [
                 "data/features/train.parquet",
                 "data/features/heldout.parquet",
+                "data/features/ct.parquet",
                 "data/splits/blocks.csv",
                 "artifacts/parser",
             ],
@@ -96,7 +110,7 @@ def test_data_version_is_the_raw_data_hash():
 )
 def test_stage_data_deps_skip_code(stage, expected):
     dvc_yaml = yaml.safe_load((ROOT / "dvc.yaml").read_text())
-    assert stage_data_deps(dvc_yaml, stage, {"data/raw.dvc"}) == expected
+    assert stage_data_deps(dvc_yaml, stage, {"data/raw.dvc", "data/ct.dvc"}) == expected
 
 
 # reading DVC's and training's output
@@ -259,6 +273,21 @@ def test_resolve_ref_pins_a_commit_and_leaves_no_workspace(tmp_path, repo):
     assert resolved["data_version"] == "01234567"
     assert resolved["lock"] == (origin / "dvc.lock").read_text()
     assert list(s.workspace_root.iterdir()) == []  # deleted after the task
+
+
+def test_resolve_ref_reads_the_published_ct_slice(tmp_path, repo):
+    origin, _ = repo
+    (origin / "data" / "ct.dvc").write_text("outs:\n- md5: 89abcdef01234567.dir\n  path: ct\n")
+    _git("add", ".", cwd=origin)
+    _git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "ct",
+         cwd=origin)  # fmt: skip
+    sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=origin, capture_output=True, text=True)
+    s = settings(tmp_path, origin.as_uri())
+    resolved = pipeline.resolve_ref(s, sha.stdout.strip(), force_train=False)
+    assert resolved["data_version"] == "01234567+89abcdef"
+    raw, params = (origin / "data/raw.dvc").read_bytes(), (origin / "params.yaml").read_bytes()
+    ct = (origin / "data/ct.dvc").read_bytes()
+    assert resolved["key"] == pipeline_key(sha.stdout.strip(), raw, params, False, ct_dvc=ct)
 
 
 def test_the_workspace_is_deleted_when_a_step_fails(tmp_path, repo):

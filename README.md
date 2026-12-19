@@ -211,9 +211,9 @@ resolve_ref → check_already_done → split → parse → features → train �
   the `training` pool). Clone, DVC and MLflow steps retry twice with backoff;
   the gates never retry, and neither does a failure retrying can't fix (DVC
   can't decide whether a stage must run): that task fails at once.
-- **Idempotent.** The key is the commit + the raw-data and params hashes +
-  `force_train`. The training run carries the key from the moment it is
-  created. If MLflow already has a registered or rejected run for the key,
+- **Idempotent.** The key is the commit + the data (`data/raw.dvc`,
+  `data/ct.dvc`) and params hashes + `force_train`. The training run carries
+  the key from the moment it is created. If MLflow already has a registered or rejected run for the key,
   the run stops after `check_already_done` ("already processed"). If train is
   retried, the run an earlier try logged is marked FAILED and `superseded`.
 
@@ -228,6 +228,12 @@ docker compose exec airflow-scheduler airflow dags trigger log_anomaly_training 
 
 `git_ref` is a branch, tag or commit SHA; `force_train` runs the train stage
 even if DVC says it's up to date. Each run's summary line is its note in the UI.
+
+**Continuous training (Compose):** the DAG also runs every 15 minutes on
+`PIPELINE_GIT_REF` (`.env`, default `main`); an unchanged commit skips. To publish
+the CT slice as new data: `cp data/splits/ct.log data/ct/ && dvc add data/ct &&
+dvc push`, then commit and push `data/ct.dvc`. The next run trains on train + CT
+and registers a challenger tagged `dvc_md5_data_ct` (if it passes the gates).
 
 ## Inference API
 

@@ -61,11 +61,21 @@ def test_tasks_and_dependencies(dag):
 
 def test_one_run_at_a_time_manual_trigger_only(dag):
     assert dag.max_active_runs == 1
-    assert dag.schedule is None
+    assert dag.schedule is None  # no PIPELINE_SCHEDULE here: as on kind and EKS
     assert dag.catchup is False
     assert dag.params["git_ref"] == "main"
     assert dag.params["force_train"] is False
     assert dag.params["force_all"] is False
+
+
+def test_the_schedule_and_default_ref_come_from_the_environment(monkeypatch):
+    # Compose sets both (continuous training); kind and EKS set neither
+    monkeypatch.setenv("PIPELINE_SCHEDULE", "*/15 * * * *")
+    monkeypatch.setenv("PIPELINE_GIT_REF", "feat/x")
+    scheduled = DagBag(dag_folder=str(DAGS)).dags[DAG_ID]
+    assert scheduled.schedule == "*/15 * * * *"
+    assert scheduled.params["git_ref"] == "feat/x"
+    assert scheduled.catchup is False and scheduled.max_active_runs == 1
 
 
 def test_retries_only_on_transient_tasks(dag):

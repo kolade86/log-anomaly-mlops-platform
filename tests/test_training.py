@@ -1,5 +1,6 @@
 import json
 import math
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import mlflow
@@ -8,7 +9,7 @@ import pandas as pd
 import pytest
 from mlflow.tracking import MlflowClient
 
-from conftest import TRAIN_PARAMS, cli_args
+from conftest import TRAIN_PARAMS, cli_args, synthetic_features
 from log_anomaly.parsing.templates import Parser
 from log_anomaly.training import train
 from log_anomaly.training.evaluate import choose_threshold, evaluate, threshold_for_alert_rate
@@ -108,6 +109,49 @@ def test_the_trained_threshold_is_off_every_validation_score(project):
     assert set(c) == {"threshold", "quantile", "next_score", "tied_at_quantile"}
 
 
+def publish_ct(project, fitted_parser, n=60):
+    """Write a CT slice's features and add its blocks to blocks.csv (newest first-seen)."""
+    ct = synthetic_features(fitted_parser.parser, n, seed=3, prefix="3")
+    ct.to_parquet(project / "data/features/ct.parquet", index=False)
+    blocks_csv = project / "data/splits/blocks.csv"
+    blocks = pd.read_csv(blocks_csv, dtype="str")
+    t0 = datetime(2008, 11, 10)
+    extra = pd.DataFrame(
+        {
+            "block_id": ct["block_id"],
+            "first_seen": [str(t0 + timedelta(minutes=i)) for i in range(n)],
+            "label": "",
+            "split": "ct",
+        }
+    )
+    pd.concat([blocks, extra]).to_csv(blocks_csv, index=False)
+    return ct
+
+
+def test_an_unpublished_ct_slice_changes_nothing(project, fitted_parser):
+    before = train.load_data(project / "data/features", project / "data/splits/blocks.csv", 0.1)
+    empty = synthetic_features(fitted_parser.parser, 0, seed=3, prefix="3")
+    empty.to_parquet(project / "data/features/ct.parquet", index=False)
+    after = train.load_data(project / "data/features", project / "data/splits/blocks.csv", 0.1)
+    pd.testing.assert_frame_equal(before.fit, after.fit)
+    pd.testing.assert_frame_equal(before.validation, after.validation)
+
+
+def test_a_published_ct_slice_joins_training_and_holds_the_newest_blocks(project, fitted_parser):
+    ct = publish_ct(project, fitted_parser)
+    data = train.load_data(project / "data/features", project / "data/splits/blocks.csv", 0.1)
+    assert len(data.fit) + len(data.validation) == 300 + 60
+    assert set(data.validation["block_id"]) <= set(ct["block_id"])  # validation: the newest
+    assert len(data.heldout) == 120  # held-out stays the benchmark
+
+
+def test_a_partly_published_ct_slice_is_refused(project, fitted_parser):
+    ct = publish_ct(project, fitted_parser)
+    ct.iloc[:-1].to_parquet(project / "data/features/ct.parquet", index=False)
+    with pytest.raises(ValueError, match="differ"):
+        train.load_data(project / "data/features", project / "data/splits/blocks.csv", 0.1)
+
+
 def test_training_without_mlflow(project, monkeypatch, capsys):
     monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
     train.main(cli_args(project))
@@ -155,6 +199,7 @@ def test_logged_run_has_lineage_tags(project, tmp_path, monkeypatch):
     assert float(run.data.tags["threshold_quantile"]) < float(run.data.tags["threshold"])
     assert "val_tied_at_quantile" in run.data.metrics
     assert run.data.tags["dvc_md5_features_train"] == "a" * 32
+    assert run.data.tags["dvc_md5_data_ct"] == "c" * 32 + ".dir"  # the CT data version
     assert run.data.tags["parser_version"] == parser.version
     assert "heldout_f1" in run.data.metrics and "val_f1" in run.data.metrics
     assert run.data.params["train.n_estimators"] == "50"
